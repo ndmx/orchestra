@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Clear Cache & Reload</title>
+</head>
+<body>
+  <h1>Clearing cache and reloading...</h1>
+  <script>
+    localStorage.clear();
+    setTimeout(() => {
+      window.location.href = '/';
+    }, 100);
+  </script>
+</body>
+</html>

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Chat with Alex - AI Avatar</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="container">
+    <!-- Left Panel - Avatar -->
+    <div class="avatar-panel">
+      <div id="videoContainer">
+        <video id="video1" muted playsinline></video>
+        <video id="video2" muted playsinline></video>
+      </div>
+      <div class="avatar-info">
+        <h2>Alex</h2>
+        <div class="status" id="status">
+          <span class="status-dot"></span>
+          <span id="statusText">Idle</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Panel - Chat -->
+    <div class="chat-panel">
+      <div class="chat-header">
+        <h1>AI Avatar Chat</h1>
+        <button id="settingsBtn" class="settings-btn">⚙️ Settings</button>
+      </div>
+
+      <div class="chat-messages" id="chatMessages">
+        <div class="message assistant">
+          <div class="message-content">
+            <p>Hi! I'm Alex, your AI assistant. How can I help you today?</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="chat-input-container">
+        <textarea
+          id="userInput"
+          placeholder="Type your message here..."
+          rows="3"
+        ></textarea>
+        <button id="sendBtn" class="send-btn">
+          <span>Send</span>
+          <span class="shortcut">↵</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2>Settings</h2>
+        <button class="close-btn" id="closeSettings">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="setting-group">
+          <label for="apiKey">Grok API Key (xAI)</label>
+          <input
+            type="password"
+            id="apiKey"
+            placeholder="xai-..."
+            autocomplete="off"
+          >
+          <small>Your API key is stored locally and never sent anywhere except xAI</small>
+        </div>
+
+        <div class="setting-group">
+          <label for="modelSelect">AI Model</label>
+          <select id="modelSelect">
+            <option value="grok-4-fast">Grok 4 Fast (Recommended)</option>
+            <option value="grok-3">Grok 3</option>
+            <option value="grok-2-latest">Grok 2 Latest</option>
+            <option value="grok-2-vision-1212">Grok 2 Vision</option>
+          </select>
+        </div>
+
+        <div class="setting-group">
+          <label for="voiceSelect">Voice</label>
+          <select id="voiceSelect">
+            <option value="">Browser Default</option>
+          </select>
+          <small>Text-to-speech voice for Alex</small>
+        </div>
+
+        <div class="setting-group">
+          <label>
+            <input type="checkbox" id="autoSpeak" checked>
+            Auto-speak responses
+          </label>
+        </div>
+
+        <button id="saveSettings" class="save-btn">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

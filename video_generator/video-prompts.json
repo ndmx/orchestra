@@ -1,0 +1,235 @@
+{
+  "metadata": {
+    "model": "grok-imagine-video",
+    "agents": [
+      "alex",
+      "elena",
+      "leo",
+      "pat",
+      "rico"
+    ],
+    "reference_images": {
+      "alex": "agent_alex.png",
+      "elena": "agent elena.png",
+      "leo": "agent leo.png",
+      "pat": "agent pat.png",
+      "rico": "agent rico.png"
+    },
+    "common_settings": {
+      "framing": "straight-on medium shot from mid-torso up",
+      "camera": "eye-level camera",
+      "lighting": "soft even lighting",
+      "background": "plain neutral background",
+      "style": "photorealistic, lifelike talking-head style"
+    }
+  },
+  "existing_videos": {
+    "description": "Videos that already exist in alex folder",
+    "clips": [
+      {
+        "filename": "neutral.mp4",
+        "duration": "8s",
+        "type": "idle_loop",
+        "prompt_template": "A realistic 8-second looping video of the exact same person from the reference image, straight-on medium close-up portrait from shoulders up, eye-level camera, soft even lighting, plain neutral background, same clothing and hairstyle. The person maintains a calm neutral facial expression with subtle natural idle movements: gentle breathing, occasional slow blinks, slight head micro-adjustments, and very subtle mouth movements as if quietly breathing or about to speak. Relaxed posture, no strong emotion. Photorealistic, seamless loop, natural and lifelike."
+      },
+      {
+        "filename": "smiling.mp4",
+        "duration": "6s",
+        "type": "emotion",
+        "prompt_template": "A realistic 6-second video of the exact same person from the reference image, straight-on medium close-up portrait from shoulders up, eye-level camera, soft even lighting, plain neutral background, same clothing and hairstyle. The person starts in a calm neutral posture with subtle idle breathing, then naturally transitions into a warm genuine happy smile with slightly raised cheeks and crinkled eyes, holds the smile while appearing to speak casually, then smoothly returns to neutral. Photorealistic, natural micro-movements."
+      },
+      {
+        "filename": "laughing.mp4",
+        "duration": "6s",
+        "type": "emotion",
+        "prompt_template": "A realistic 6-second video of the exact same person from the reference image, straight-on medium close-up portrait from shoulders up, eye-level camera, soft even lighting, plain neutral background, same clothing and hairstyle. The person starts neutral, then transitions into an amused light laugh: smiling widely, brief soft chuckle with slight shoulder movement, crinkled eyes, holds the amused expression while speaking, then eases back to neutral. Photorealistic, natural and subtle laughter, not exaggerated."
+      },
+      {
+        "filename": "sad.mp4",
+        "duration": "6s",
+        "type": "emotion",
+        "prompt_template": "A realistic 6-second video of the exact same person from the reference image, straight-on medium close-up portrait from shoulders up, eye-level camera, soft even lighting, plain neutral background, same clothing and hairstyle. The person starts neutral, then gently shifts to a soft empathetic sad expression: slightly downturned mouth, furrowed brow, concerned eyes with a hint of moisture, subtle head tilt, holds while speaking softly, then returns to neutral. Photorealistic, gentle and sincere emotion."
+      },
+      {
+        "filename": "surprised.mp4",
+        "duration": "6s",
+        "type": "emotion",
+        "prompt_template": "A realistic 6-second video of the exact same person from the reference image, straight-on medium close-up portrait from shoulders up, eye-level camera, soft even lighting, plain neutral background, same clothing and hairstyle. The person starts neutral, then reacts with mild surprise: widened eyes, slightly raised eyebrows, brief open mouth, small quick inhale, holds surprised expression briefly while speaking, then relaxes back to neutral. Photorealistic, natural and not cartoonish."
+      },
+      {
+        "filename": "confused.mp4",
+        "duration": "6s",
+        "type": "emotion",
+        "prompt_template": "A realistic 6-second video of the exact same person from the reference image, straight-on medium close-up portrait from shoulders up, eye-level camera, soft even lighting, plain neutral background, same clothing and hairstyle. The person starts neutral, then shows thoughtful confusion: slightly furrowed brow, head tilted a bit to one side, eyes looking up or slightly aside as if pondering, subtle mouth purse, holds while speaking thoughtfully, then returns to neutral. Photorealistic, subtle and realistic."
+      },
+      {
+        "filename": "excited.mp4",
+        "duration": "6s",
+        "type": "emotion",
+        "prompt_template": "A realistic 6-second video of the exact same person from the reference image, straight-on medium close-up portrait from shoulders up, eye-level camera, soft even lighting, plain neutral background, same clothing and hairstyle. The person starts neutral, then becomes excited and enthusiastic: bright wide smile, raised eyebrows, eyes wide and sparkling, slight forward lean, energetic but natural gestures (subtle hand movement if visible), holds while speaking animatedly, then eases back to neutral. Photorealistic, lively but believable."
+      },
+      {
+        "filename": "frustrated.mp4",
+        "duration": "6s",
+        "type": "emotion",
+        "prompt_template": "A realistic 6-second video of the exact same person from the reference image, straight-on medium close-up portrait from shoulders up, eye-level camera, soft even lighting, plain neutral background, same clothing and hairstyle. The person starts neutral, then shows mild frustration: furrowed brow, slight sigh with exhaled breath, tightened mouth, brief eye roll or glance away, holds while speaking, then returns to neutral. Photorealistic, restrained and realistic."
+      },
+      {
+        "filename": "nodding.mp4",
+        "duration": "6s",
+        "type": "gesture",
+        "prompt_template": "A realistic 6-second video of the exact same person from the reference image, straight-on medium close-up portrait from shoulders up, eye-level camera, soft even lighting, plain neutral background, same clothing and hairstyle. The person starts neutral, then performs 2-3 gentle affirmative nods with a small positive smile, eyes engaged, while appearing to speak in agreement, then returns to neutral idle. Photorealistic, natural nodding motion."
+      },
+      {
+        "filename": "shaking_head.mp4",
+        "duration": "6s",
+        "type": "gesture",
+        "prompt_template": "A realistic 6-second video of the exact same person from the reference image, straight-on medium close-up portrait from shoulders up, eye-level camera, soft even lighting, plain neutral background, same clothing and hairstyle. The person starts neutral, then gently shakes head side-to-side 2-3 times with a mild disapproving or thoughtful expression, slight frown, while speaking calmly, then returns to neutral. Photorealistic, subtle motion."
+      },
+      {
+        "filename": "unsure.mp4",
+        "duration": "6s",
+        "type": "emotion",
+        "prompt_template": "A realistic 6-second video of the exact same person from the reference image, straight-on medium close-up portrait from shoulders up, eye-level camera, soft even lighting, plain neutral background, same clothing and hairstyle. The person starts neutral, then shows uncertainty: slight head tilt, raised eyebrows, pursed lips, subtle shoulder movement suggesting 'maybe', holds while speaking tentatively, then returns to neutral. Photorealistic, natural hesitation."
+      }
+    ]
+  },
+  "new_videos": {
+    "description": "New videos to add to all agents (upper-body seated view)",
+    "clips": [
+      {
+        "filename": "neutral_idle_a.mp4",
+        "duration": "25s",
+        "type": "idle_loop",
+        "category": "idle_listening",
+        "prompt_template": "A realistic 25s black and white video maintaining EXACT appearance from reference image. Male professional in 30s with dark hair styled upward, light stubble beard, sharp facial features. Wearing gray/tan blazer over gray crew-neck t-shirt. Seated at desk, straight-on medium shot from mid-torso up showing upper body and hands clearly, eye-level camera, soft studio lighting, blurred office background. The person maintains a calm neutral expression with very subtle natural idle movements: gentle chest breathing, occasional slow blinks, tiny head micro-adjustments, hands resting motionless in home position. No strong emotion or gestures. Seamless loop, feels alive but relaxed."
+      },
+      {
+        "filename": "neutral_idle_b.mp4",
+        "duration": "25s",
+        "type": "idle_loop",
+        "category": "idle_listening",
+        "prompt_template": "A realistic 25s black and white video maintaining EXACT appearance from reference image. Male professional in 30s with dark hair styled upward, light stubble beard, sharp facial features. Wearing gray/tan blazer over gray crew-neck t-shirt. Seated at desk, straight-on medium shot from mid-torso up showing upper body and hands clearly, eye-level camera, soft studio lighting, blurred office background. The person maintains a calm neutral expression with subtle variations: slight forward lean at times, softer gaze, very minimal micro-nods every 8–10 seconds, gentle breathing, hands resting in home position. Feels attentively relaxed during long listening."
+      },
+      {
+        "filename": "neutral_idle_c.mp4",
+        "duration": "25s",
+        "type": "idle_loop",
+        "category": "idle_listening",
+        "prompt_template": "A realistic 25s black and white video maintaining EXACT appearance from reference image. Male professional in 30s with dark hair styled upward, light stubble beard, sharp facial features. Wearing gray/tan blazer over gray crew-neck t-shirt. Seated at desk, straight-on medium shot from mid-torso up showing upper body and hands clearly, eye-level camera, soft studio lighting, blurred office background. The person maintains calm neutral with occasional brief down-glance (as if checking virtual notes on desk), then smoothly returns gaze to camera, subtle blinks and breathing, hands resting in home position. Breaks constant eye contact naturally."
+      },
+      {
+        "filename": "active_listening.mp4",
+        "duration": "20s",
+        "type": "idle_loop",
+        "category": "idle_listening",
+        "prompt_template": "A realistic 20s black and white video maintaining EXACT appearance from reference image. Male professional in 30s with dark hair styled upward, light stubble beard, sharp facial features. Wearing gray/tan blazer over gray crew-neck t-shirt. Seated at desk, straight-on medium shot from mid-torso up showing upper body and hands clearly, eye-level camera, soft studio lighting, blurred office background. The person shows gentle active listening: very subtle rhythmic micro-nods every few seconds, steady engaged eye contact, soft neutral expression, occasional slow blink, hands resting in home position, gentle breathing. Feels focused and present."
+      },
+      {
+        "filename": "attentive_tilt.mp4",
+        "duration": "20s",
+        "type": "idle_loop",
+        "category": "idle_listening",
+        "prompt_template": "A realistic 20s black and white video maintaining EXACT appearance from reference image. Male professional in 30s with dark hair styled upward, light stubble beard, sharp facial features. Wearing gray/tan blazer over gray crew-neck t-shirt. Seated at desk, straight-on medium shot from mid-torso up showing upper body and hands clearly, eye-level camera, soft studio lighting, blurred office background. The person shows attentive curiosity: head gently tilted 10–15 degrees to one side throughout, soft subtle smile, engaged eyes, occasional blink, hands resting in home position, natural breathing. Loops seamlessly."
+      },
+      {
+        "filename": "pondering.mp4",
+        "duration": "8s",
+        "type": "thinking",
+        "category": "thinking_processing",
+        "prompt_template": "A realistic 8s black and white video maintaining EXACT appearance from reference image. Male professional in 30s with dark hair styled upward, light stubble beard, sharp facial features. Wearing gray/tan blazer over gray crew-neck t-shirt. Seated at desk, straight-on medium shot from mid-torso up showing upper body and hands clearly, eye-level camera, soft studio lighting, blurred office background. Starts in neutral home posture, then naturally transitions into thoughtful pondering: eyes look up and slightly to the side, one hand briefly rises to lightly touch chin or lip, subtle furrowed brow, then smoothly returns to neutral home posture with hands resting. Appears to speak casually during hold."
+      },
+      {
+        "filename": "realization.mp4",
+        "duration": "6s",
+        "type": "thinking",
+        "category": "thinking_processing",
+        "prompt_template": "A realistic 6s black and white video maintaining EXACT appearance from reference image. Male professional in 30s with dark hair styled upward, light stubble beard, sharp facial features. Wearing gray/tan blazer over gray crew-neck t-shirt. Seated at desk, straight-on medium shot from mid-torso up showing upper body and hands clearly, eye-level camera, soft studio lighting, blurred office background. Starts neutral, then quick moment of realization: eyes widen slightly, small 'ah' mouth shape, subtle quick nod, brief brightening of expression, then smoothly eases back to neutral home posture. Appears to begin speaking."
+      },
+      {
+        "filename": "doubtful.mp4",
+        "duration": "8s",
+        "type": "thinking",
+        "category": "thinking_processing",
+        "prompt_template": "A realistic 8s black and white video maintaining EXACT appearance from reference image. Male professional in 30s with dark hair styled upward, light stubble beard, sharp facial features. Wearing gray/tan blazer over gray crew-neck t-shirt. Seated at desk, straight-on medium shot from mid-torso up showing upper body and hands clearly, eye-level camera, soft studio lighting, blurred office background. Starts neutral, then shifts to mild doubt: eyes narrow slightly, lips purse, head tilts back a bit, subtle small side-to-side head movement, then returns smoothly to neutral home posture. Appears thoughtful while speaking."
+      },
+      {
+        "filename": "deep_breath.mp4",
+        "duration": "5s",
+        "type": "transition",
+        "category": "thinking_processing",
+        "prompt_template": "A realistic 5s black and white video maintaining EXACT appearance from reference image. Male professional in 30s with dark hair styled upward, light stubble beard, sharp facial features. Wearing gray/tan blazer over gray crew-neck t-shirt. Seated at desk, straight-on medium shot from mid-torso up showing upper body and hands clearly, eye-level camera, soft studio lighting, blurred office background. Starts neutral, then takes a visible deep breath: shoulders and chest rise slowly on inhale, gentle exhale with slight sigh, relaxed reset of posture, then immediately back to neutral home position. Transitional reset feel."
+      },
+      {
+        "filename": "enumerating.mp4",
+        "duration": "5s",
+        "type": "gesture",
+        "category": "speech_punctuation",
+        "prompt_template": "A realistic 5s black and white video maintaining EXACT appearance from reference image. Male professional in 30s with dark hair styled upward, light stubble beard, sharp facial features. Wearing gray/tan blazer over gray crew-neck t-shirt. Seated at desk, straight-on medium shot from mid-torso up showing upper body and hands clearly, eye-level camera, soft studio lighting, blurred office background. Starts neutral, then subtle enumerating gesture: one hand rises briefly to count lightly on fingers (1-2-3 motion), palm facing inward, natural and not exaggerated, while maintaining speaking expression, then hand smoothly returns to home position resting."
+      },
+      {
+        "filename": "emphasizing.mp4",
+        "duration": "5s",
+        "type": "gesture",
+        "category": "speech_punctuation",
+        "prompt_template": "A realistic 5s black and white video maintaining EXACT appearance from reference image. Male professional in 30s with dark hair styled upward, light stubble beard, sharp facial features. Wearing gray/tan blazer over gray crew-neck t-shirt. Seated at desk, straight-on medium shot from mid-torso up showing upper body and hands clearly, eye-level camera, soft studio lighting, blurred office background. Starts neutral, then emphasizes a point: slight forward lean, one or both hands make a gentle open-palm chop or outward push motion, engaged eyes, then smoothly returns to neutral home posture."
+      },
+      {
+        "filename": "personal_touch.mp4",
+        "duration": "4s",
+        "type": "gesture",
+        "category": "speech_punctuation",
+        "prompt_template": "A realistic 4s black and white video maintaining EXACT appearance from reference image. Male professional in 30s with dark hair styled upward, light stubble beard, sharp facial features. Wearing gray/tan blazer over gray crew-neck t-shirt. Seated at desk, straight-on medium shot from mid-torso up showing upper body and hands clearly, eye-level camera, soft studio lighting, blurred office background. Starts neutral, then brief personal gesture: one hand rises to lightly touch center of chest (heart area), sincere expression, then hand immediately returns to resting home position."
+      },
+      {
+        "filename": "palm_up.mp4",
+        "duration": "5s",
+        "type": "gesture",
+        "category": "speech_punctuation",
+        "prompt_template": "A realistic 5s black and white video maintaining EXACT appearance from reference image. Male professional in 30s with dark hair styled upward, light stubble beard, sharp facial features. Wearing gray/tan blazer over gray crew-neck t-shirt. Seated at desk, straight-on medium shot from mid-torso up showing upper body and hands clearly, eye-level camera, soft studio lighting, blurred office background. Starts neutral, then opens both palms upward toward camera in a gentle 'here it is' or honest disclosure gesture, shoulders relaxed, then hands smoothly lower back to resting home position."
+      },
+      {
+        "filename": "small_shrug.mp4",
+        "duration": "4s",
+        "type": "gesture",
+        "category": "speech_punctuation",
+        "prompt_template": "A realistic 4s black and white video maintaining EXACT appearance from reference image. Male professional in 30s with dark hair styled upward, light stubble beard, sharp facial features. Wearing gray/tan blazer over gray crew-neck t-shirt. Seated at desk, straight-on medium shot from mid-torso up showing upper body and hands clearly, eye-level camera, soft studio lighting, blurred office background. Starts neutral, then quick small shrug: shoulders rise slightly and drop, palms briefly turn up, mild 'it depends' expression with slight head tilt, then immediately back to neutral home posture."
+      },
+      {
+        "filename": "smirk.mp4",
+        "duration": "8s",
+        "type": "emotion",
+        "category": "refined_emotions",
+        "prompt_template": "A realistic 8s black and white video maintaining EXACT appearance from reference image. Male professional in 30s with dark hair styled upward, light stubble beard, sharp facial features. Wearing gray/tan blazer over gray crew-neck t-shirt. Seated at desk, straight-on medium shot from mid-torso up showing upper body and hands clearly, eye-level camera, soft studio lighting, blurred office background. Starts neutral, then transitions to a subtle smirk: one-sided half-smile, slight eyebrow raise, dry humorous glint in eyes, holds while appearing to speak, then eases back to neutral home posture."
+      },
+      {
+        "filename": "chuckle.mp4",
+        "duration": "8s",
+        "type": "emotion",
+        "category": "refined_emotions",
+        "prompt_template": "A realistic 8s black and white video maintaining EXACT appearance from reference image. Male professional in 30s with dark hair styled upward, light stubble beard, sharp facial features. Wearing gray/tan blazer over gray crew-neck t-shirt. Seated at desk, straight-on medium shot from mid-torso up showing upper body and hands clearly, eye-level camera, soft studio lighting, blurred office background. Starts neutral, then soft chuckle: gentle shoulder shake, quiet closed-mouth laugh with crinkled eyes, milder than full laugh, holds amused expression while speaking, then returns to neutral."
+      },
+      {
+        "filename": "warm_smile.mp4",
+        "duration": "8s",
+        "type": "emotion",
+        "category": "refined_emotions",
+        "prompt_template": "A realistic 8s black and white video maintaining EXACT appearance from reference image. Male professional in 30s with dark hair styled upward, light stubble beard, sharp facial features. Wearing gray/tan blazer over gray crew-neck t-shirt. Seated at desk, straight-on medium shot from mid-torso up showing upper body and hands clearly, eye-level camera, soft studio lighting, blurred office background. Starts neutral, then warm gentle closed-mouth smile, soft eyes, subtle cheek raise, sincere and affectionate feel, holds while speaking casually, then smoothly back to neutral."
+      },
+      {
+        "filename": "serious_concern.mp4",
+        "duration": "8s",
+        "type": "emotion",
+        "category": "refined_emotions",
+        "prompt_template": "A realistic 8s black and white video maintaining EXACT appearance from reference image. Male professional in 30s with dark hair styled upward, light stubble beard, sharp facial features. Wearing gray/tan blazer over gray crew-neck t-shirt. Seated at desk, straight-on medium shot from mid-torso up showing upper body and hands clearly, eye-level camera, soft studio lighting, blurred office background. Starts neutral, then soft serious concern: gentle brow furrow, empathetic eyes, no strong downturned mouth, subtle head tilt, holds while speaking softly, then returns to neutral."
+      },
+      {
+        "filename": "firm_nod.mp4",
+        "duration": "5s",
+        "type": "gesture",
+        "category": "refined_emotions",
+        "prompt_template": "A realistic 5s black and white video maintaining EXACT appearance from reference image. Male professional in 30s with dark hair styled upward, light stubble beard, sharp facial features. Wearing gray/tan blazer over gray crew-neck t-shirt. Seated at desk, straight-on medium shot from mid-torso up showing upper body and hands clearly, eye-level camera, soft studio lighting, blurred office background. Starts neutral, then one or two firm downward nods with strong agreement expression, direct eye contact, then immediately back to neutral home posture."
+      }
+    ]
+  }
+}

@@ -1,0 +1,78 @@
+╔════════════════════════════════════════════════════════════════╗
+║           AI AVATAR CHAT WITH ALEX - QUICK START               ║
+╚════════════════════════════════════════════════════════════════╝
+
+🚀 LAUNCH THE APP
+═══════════════════
+
+Method 1 (Easiest):
+  ./start.sh
+
+Method 2 (Manual):
+  python3 -m http.server 8000
+  Then open: http://localhost:8000
+
+
+⚙️  FIRST-TIME SETUP
+═══════════════════
+
+1. Click the ⚙️ Settings button
+2. Enter your OpenAI API key (get one at: https://platform.openai.com/api-keys)
+3. Select AI Model (GPT-4o-mini recommended)
+4. Choose a voice
+5. Click Save Settings
+
+
+💬 START CHATTING
+══════════════════
+
+Type a message and press Enter or click Send!
+
+Alex will:
+  ✓ Respond with appropriate emotions
+  ✓ Play matching video clips
+  ✓ Speak the response aloud
+
+
+😊 EMOTIONS ALEX CAN EXPRESS
+═════════════════════════════
+
+• neutral       - Default idle
+• smiling       - Friendly, helpful
+• laughing      - Humor, jokes
+• excited       - Enthusiasm
+• sad           - Apologies
+• surprised     - Unexpected info
+• confused      - Unclear topics
+• frustrated    - Problems
+• nodding       - Agreement
+• shaking_head  - Disagreement
+• unsure        - Uncertainty
+
+
+🔧 TROUBLESHOOTING
+══════════════════
+
+Videos won't play?
+  → Make sure you're running the local server (not file://)
+
+No API response?
+  → Check your API key and OpenAI credits
+
+No sound?
+  → Click anywhere on the page first (browser security)
+
+
+📚 MORE INFO
+════════════
+
+See README.md for:
+  • Detailed setup instructions
+  • Customization options
+  • Production improvements
+  • Adding more emotions
+
+
+═══════════════════════════════════════════════════════════════
+
+Enjoy chatting with Alex! 🤖✨
