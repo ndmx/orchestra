@@ -60,6 +60,20 @@ current_chat_id: Optional[str] = None
 dynamic_api_keys: Dict[str, str] = {}
 
 
+class ChatMessage(BaseModel):
+    """Input message from user."""
+    content: str
+
+
+class ApiKeysUpdate(BaseModel):
+    """API keys from frontend."""
+    openai: Optional[str] = None
+    anthropic: Optional[str] = None
+    google: Optional[str] = None
+    xai: Optional[str] = None
+    heygen: Optional[str] = None
+
+
 def apply_api_keys(keys: ApiKeysUpdate) -> None:
     """Apply API keys to environment and global state."""
     global dynamic_api_keys
@@ -85,20 +99,6 @@ def apply_api_keys(keys: ApiKeysUpdate) -> None:
         dynamic_api_keys['HEYGEN_API_KEY'] = keys.heygen
 
     logger.info(f"Applied {len([k for k in [keys.openai, keys.anthropic, keys.google, keys.xai, keys.heygen] if k])} API keys")
-
-
-class ChatMessage(BaseModel):
-    """Input message from user."""
-    content: str
-
-
-class ApiKeysUpdate(BaseModel):
-    """API keys from frontend."""
-    openai: Optional[str] = None
-    anthropic: Optional[str] = None
-    google: Optional[str] = None
-    xai: Optional[str] = None
-    heygen: Optional[str] = None
 
 
 class AgentInfo(BaseModel):
