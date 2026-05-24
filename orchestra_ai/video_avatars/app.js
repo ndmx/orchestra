@@ -447,7 +447,7 @@ class UIManager {
 
   loadSettings() {
     // Auto-load Grok API key if not set
-    const defaultGrokKey = 'REMOVED';
+    const defaultGrokKey = window.ORCHESTRA_ENV?.XAI_API_KEY || '';
 
     // Force clear old grok-beta model
     if (localStorage.getItem('ai_model') === 'grok-beta' || localStorage.getItem('ai_model') === 'grok-4-1-fast-non-reasoning') {
