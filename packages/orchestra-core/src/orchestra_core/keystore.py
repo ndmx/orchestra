@@ -44,5 +44,9 @@ class KeyStore:
         """Names of explicitly-set keys (never the values)."""
         return sorted(self._keys)
 
+    def clear(self) -> None:
+        """Forget all explicitly-set keys (env fallback still applies)."""
+        self._keys.clear()
+
     def copy(self) -> "KeyStore":
         return KeyStore(initial=self._keys, fallback_env=self._fallback_env)

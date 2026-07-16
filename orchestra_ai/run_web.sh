@@ -48,20 +48,13 @@ if [ ! -f "$PROJECT_ROOT/.env" ]; then
     exit 1
 fi
 
-# Setup and run backend
+# Setup and run backend (uv workspace: orchestra-core + web extras)
 echo -e "${GREEN}[1/2] Starting Backend (FastAPI)...${NC}"
-cd "$BACKEND_DIR"
-
-if [ ! -d "venv" ]; then
-    echo -e "${YELLOW}Creating backend virtual environment...${NC}"
-    python3 -m venv venv
-fi
-
-source venv/bin/activate
-pip install -q -r requirements.txt
+cd "$PROJECT_ROOT"
+uv sync --all-extras --quiet
 
 echo -e "${GREEN}Backend starting on http://localhost:8000${NC}"
-python main.py &
+uv run python "$BACKEND_DIR/main.py" &
 BACKEND_PID=$!
 
 # Wait for backend to be ready

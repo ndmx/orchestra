@@ -1,6 +1,7 @@
 """Action persistence manager (handles chat logs)."""
 
 import json
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -23,7 +24,8 @@ class ActionManager:
             self.save_current_chat()
         
         timestamp = datetime.now()
-        self.current_chat_id = timestamp.strftime("%Y%m%d_%H%M%S")
+        # uuid suffix prevents same-second collisions between concurrent sessions
+        self.current_chat_id = f"{timestamp.strftime('%Y%m%d_%H%M%S')}{uuid.uuid4().hex[:4]}"
         
         self.current_chat_data = {
             "id": self.current_chat_id,

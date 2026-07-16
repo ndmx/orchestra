@@ -1,32 +1,19 @@
 #!/bin/bash
 
-# Orchestra - Mac Run Script
+# Orchestra Desktop - Mac Run Script (uv workspace)
 
 cd "$(dirname "$0")"
 
-# Check for Python 3
-if ! command -v python3 &> /dev/null; then
-    echo "Python 3 is required but not installed."
+if ! command -v uv &> /dev/null; then
+    echo "uv is required (https://docs.astral.sh/uv). Install with:"
+    echo "  curl -LsSf https://astral.sh/uv/install.sh | sh"
     exit 1
 fi
 
-# Create venv if it doesn't exist
-if [ ! -d "venv" ]; then
-    echo "Creating virtual environment..."
-    python3 -m venv venv
-fi
-
-# Activate venv
-source venv/bin/activate
-
-# Install/upgrade dependencies
-echo "Checking dependencies..."
-pip install -q -r requirements.txt
-
-# Check for .env file
-if [ ! -f ".env" ]; then
-    echo "WARNING: .env file not found!"
-    echo "Please create .env with your API keys:"
+# Check for .env file (searched upward from cwd by the app)
+if [ ! -f ".env" ] && [ ! -f "../.env" ] && [ ! -f "../../.env" ]; then
+    echo "WARNING: no .env file found!"
+    echo "Create one with your API keys:"
     echo "  XAI_API_KEY=your_key"
     echo "  OPENAI_API_KEY=your_key"
     echo "  ANTHROPIC_API_KEY=your_key"
@@ -34,7 +21,9 @@ if [ ! -f ".env" ]; then
     exit 1
 fi
 
-# Run Orchestra
-echo "Starting Orchestra..."
-python3 app.py
+# Sync the workspace (orchestra-core + desktop extras) and run
+echo "Syncing dependencies..."
+uv sync --all-extras --quiet
 
+echo "Starting Orchestra..."
+uv run python app.py

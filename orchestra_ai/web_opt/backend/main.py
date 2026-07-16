@@ -158,7 +158,27 @@ async def get_chat(chat_id: str):
     data = ActionManager(chats_dir=CHATS_DIR).load_chat(chat_id)
     if data is None:
         raise HTTPException(status_code=404, detail="Chat not found")
-    return data
+    # Translate ActionManager's conversation[] into the frontend's messages[] shape
+    messages = []
+    for msg in data.get("conversation", []):
+        speaker = msg.get("speaker", "unknown")
+        if speaker == "guest":
+            messages.append({"type": "user", "content": msg.get("content", "")})
+        else:
+            messages.append({
+                "type": "agent",
+                "agent_id": speaker,
+                "agent_name": speaker.capitalize(),
+                "content": msg.get("content", ""),
+                "thinking": msg.get("thinking", ""),
+                "signal": msg.get("signal", "none"),
+            })
+    return {
+        "id": data.get("id", chat_id),
+        "title": data.get("title", "Untitled"),
+        "created_at": data.get("created_at", ""),
+        "messages": messages,
+    }
 
 
 @app.post("/chat", response_model=list[ChatResponse])
@@ -288,10 +308,10 @@ async def websocket_chat(websocket: WebSocket):
 
     except WebSocketDisconnect:
         logger.info(f"WebSocket disconnected from session {sid}")
-        session.action.save_current_chat()
+        sessions.close(sid)
     except Exception:
         logger.exception("WebSocket error")
-        session.action.save_current_chat()
+        sessions.close(sid)
 
 
 @app.post("/reset")
@@ -302,27 +322,39 @@ async def reset_session(session_id: Optional[str] = None):
             session.reset()
             return {"status": "ok", "message": f"Session {session_id} reset"}
         raise HTTPException(status_code=404, detail="Session not found")
-    return {"status": "ok", "message": "No session specified; new connections start fresh"}
+    # The current frontend sends no session_id ("new conversation" button):
+    # single-user semantics — reset every active session.
+    count = sessions.reset_all()
+    return {"status": "ok", "message": f"All sessions reset ({count})"}
 
 
 @app.post("/api-keys")
 async def update_api_keys(keys: ApiKeysUpdate):
-    """Store keys in the process-local default KeyStore (seeds new sessions).
+    """Store keys process-locally and apply them to new AND existing sessions.
 
+    Sessions that already started talking are rebuilt (agent memories reset) so
+    the rotated key actually takes effect — same semantics the old backend had.
     Keys are NEVER written to os.environ and never echoed back.
     """
     provided = {}
     for field_name, env_name in KEY_ENV_NAMES.items():
         value = getattr(keys, field_name)
         if value:
-            sessions.default_keystore.set(env_name, value)
+            sessions.set_key(env_name, value)
             provided[field_name] = True
         else:
             provided[field_name] = False
 
     logger.info(f"API keys updated for: {[k for k, v in provided.items() if v]}")
-    return {"status": "ok", "message": "API keys updated for new sessions",
+    return {"status": "ok", "message": "API keys applied to new and existing sessions",
             "keys_provided": provided}
+
+
+@app.delete("/api-keys")
+async def clear_api_keys():
+    """Forget all UI-supplied keys (env-file keys still apply). For 'Clear All'."""
+    sessions.default_keystore.clear()
+    return {"status": "ok", "message": "UI-supplied keys cleared for new sessions"}
 
 
 if __name__ == "__main__":
