@@ -277,3 +277,28 @@ def test_provider_override_swaps_backend(stubbed_cast, tmp_path):
     store.clear_provider_override("pat")
     fresh = store.create()
     assert fresh.orchestrator.agents["pat"].config.model.provider == "openai"
+
+
+# --- persona customization ---
+
+def test_persona_rename_flows_into_voice(stubbed_cast, tmp_path):
+    from orchestra_core.session import SessionStore
+    store = SessionStore(chats_dir=tmp_path)
+    store.set_persona("elena", display_name="Nova")
+    session = store.create()
+    elena = session.orchestrator.agents["elena"]
+    assert elena.name == "Nova"
+    assert "# You Are Nova" in elena.system_prompt
+    # persona card self-reference rewritten; agent_id stays stable
+    assert "You Are Elena" not in elena.system_prompt
+    responses = asyncio.run(session.orchestrator.process_user_input("Hi"))
+    assert any(r.agent_name == "Nova" for r in responses)
+
+
+def test_persona_reset_restores_default(stubbed_cast, tmp_path):
+    from orchestra_core.session import SessionStore
+    store = SessionStore(chats_dir=tmp_path)
+    store.set_persona("elena", display_name="Nova")
+    store.clear_persona("elena")
+    session = store.create()
+    assert session.orchestrator.agents["elena"].name == "Elena"

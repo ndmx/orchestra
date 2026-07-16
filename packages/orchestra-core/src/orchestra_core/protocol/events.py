@@ -38,6 +38,7 @@ class CastMember(BaseModel):
     color: str = ""
     provider: Optional[str] = None      # omitted in blind scenarios
     model: Optional[str] = None         # omitted in blind scenarios
+    avatar_url: Optional[str] = None    # custom avatar; clients fall back to built-ins
 
     def to_wire(self) -> dict:
         return self.model_dump(exclude_none=True)

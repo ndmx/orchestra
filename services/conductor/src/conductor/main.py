@@ -16,6 +16,8 @@ from pathlib import Path
 CONDUCTOR_ROOT = Path(__file__).resolve().parents[2]
 CHATS_DIR = Path(os.getenv("ORCHESTRA_CHATS_DIR", CONDUCTOR_ROOT / "chats"))
 CHATS_DIR.mkdir(parents=True, exist_ok=True)
+AVATARS_DIR = CONDUCTOR_ROOT / "avatars"
+AVATARS_DIR.mkdir(parents=True, exist_ok=True)
 
 from dotenv import find_dotenv, load_dotenv
 load_dotenv(find_dotenv(usecwd=True))
@@ -26,7 +28,8 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Optional
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi import FastAPI, UploadFile, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -80,6 +83,7 @@ class AgentInfo(BaseModel):
     color: str
     available: bool = True
     custom_provider: bool = False
+    avatar_url: Optional[str] = None
 
 
 class ProviderOverride(BaseModel):
@@ -134,6 +138,7 @@ def _cast_members(session, include_provenance: bool) -> list[CastMember]:
             name=agent.name,
             role=agent.role,
             color=agent.color,
+            avatar_url=sessions.persona_overrides.get(agent_id, {}).get("avatar_url"),
         )
         if include_provenance:
             member.provider = PROVIDER_LABELS.get(
@@ -165,6 +170,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.mount("/avatars", StaticFiles(directory=AVATARS_DIR), name="avatars")
+
 
 # --- Routes ---
 
@@ -181,9 +188,12 @@ async def get_agents():
     configs = get_agent_configs(sessions.default_keystore)
     return [
         AgentInfo(
-            id=agent_id, name=c.name, role=c.role, color=c.color,
+            id=agent_id,
+            name=sessions.persona_overrides.get(agent_id, {}).get("display_name") or c.name,
+            role=c.role, color=c.color,
             available=bool(c.model.api_key) or agent_id in sessions.provider_overrides,
             custom_provider=agent_id in sessions.provider_overrides,
+            avatar_url=sessions.persona_overrides.get(agent_id, {}).get("avatar_url"),
         )
         for agent_id, c in configs.items()
     ]
@@ -431,6 +441,95 @@ async def clear_api_keys():
     """Forget all UI-supplied keys (env-file keys still apply). For 'Clear All'."""
     sessions.default_keystore.clear()
     return {"status": "ok", "message": "UI-supplied keys cleared for new sessions"}
+
+
+VALID_AGENT_IDS = {"alex", "pat", "elena", "rico", "leo"}
+
+
+class PersonaUpdate(BaseModel):
+    """Rename a persona (display name flows into its voice and prompts)."""
+    agent_id: str
+    display_name: Optional[str] = None
+
+
+class AvatarPrompt(BaseModel):
+    prompt: str
+
+
+def _require_agent_id(agent_id: str) -> str:
+    agent_id = agent_id.lower()
+    if agent_id not in VALID_AGENT_IDS:
+        raise HTTPException(status_code=404, detail=f"Unknown agent '{agent_id}'")
+    return agent_id
+
+
+@app.post("/personas")
+async def update_persona(update: PersonaUpdate):
+    agent_id = _require_agent_id(update.agent_id)
+    name = (update.display_name or "").strip()
+    if name and (len(name) > 24 or not name.replace(" ", "").isalnum()):
+        raise HTTPException(status_code=422,
+                            detail="Names: 1-24 alphanumeric characters")
+    sessions.set_persona(agent_id, display_name=name.title() if name else "")
+    return {"status": "ok", "agent_id": agent_id, "display_name": name.title() or None}
+
+
+@app.post("/personas/{agent_id}/avatar")
+async def upload_avatar(agent_id: str, file: UploadFile):
+    """Attach a user-supplied image as the persona's avatar."""
+    agent_id = _require_agent_id(agent_id)
+    if file.content_type not in ("image/png", "image/jpeg", "image/webp"):
+        raise HTTPException(status_code=422, detail="PNG, JPEG, or WebP only")
+    data = await file.read()
+    if len(data) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=422, detail="Max 5MB")
+    ext = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}[file.content_type]
+    path = AVATARS_DIR / f"{agent_id}.{ext}"
+    for old in AVATARS_DIR.glob(f"{agent_id}.*"):
+        old.unlink()
+    path.write_bytes(data)
+    url = f"/avatars/{path.name}?v={int(datetime.now().timestamp())}"
+    sessions.set_persona(agent_id, avatar_url=url)
+    return {"status": "ok", "agent_id": agent_id, "avatar_url": url}
+
+
+@app.post("/personas/{agent_id}/avatar/generate")
+async def generate_avatar(agent_id: str, body: AvatarPrompt):
+    """Generate an avatar from a text prompt (xAI image API, needs XAI key)."""
+    agent_id = _require_agent_id(agent_id)
+    xai_key = sessions.default_keystore.get("XAI_API_KEY")
+    if not xai_key:
+        raise HTTPException(status_code=400,
+                            detail="Avatar generation needs an xAI API key")
+    from openai import AsyncOpenAI
+    client = AsyncOpenAI(api_key=xai_key, base_url="https://api.x.ai/v1")
+    try:
+        result = await client.images.generate(
+            model=os.getenv("XAI_IMAGE_MODEL", "grok-2-image"),
+            prompt=f"Portrait avatar for an AI talk-show panelist: {body.prompt}. "
+                   f"Head-and-shoulders, clean background, expressive.",
+            response_format="b64_json",
+        )
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Image generation failed: {e}")
+    import base64
+    path = AVATARS_DIR / f"{agent_id}.png"
+    for old in AVATARS_DIR.glob(f"{agent_id}.*"):
+        old.unlink()
+    path.write_bytes(base64.b64decode(result.data[0].b64_json))
+    url = f"/avatars/{agent_id}.png?v={int(datetime.now().timestamp())}"
+    sessions.set_persona(agent_id, avatar_url=url)
+    return {"status": "ok", "agent_id": agent_id, "avatar_url": url}
+
+
+@app.delete("/personas/{agent_id}")
+async def reset_persona(agent_id: str):
+    """Restore the default name and avatar."""
+    agent_id = _require_agent_id(agent_id)
+    for old in AVATARS_DIR.glob(f"{agent_id}.*"):
+        old.unlink()
+    existed = sessions.clear_persona(agent_id)
+    return {"status": "ok", "removed": existed}
 
 
 @app.post("/providers")

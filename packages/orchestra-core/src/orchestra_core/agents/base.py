@@ -44,7 +44,16 @@ class Agent:
             system_context = system_prompt_path.read_text()
         
         base_prompt = prompt_path.read_text()
-        
+
+        # Custom display name: the persona card self-references its default name
+        # (derived from the prompt filename); rewrite it so a renamed agent stays
+        # in character. Cross-references from OTHER personas' cards keep the
+        # default name — the room learns the new name through broadcasts.
+        default_name = prompt_path.stem.capitalize()
+        if self.name and self.name != default_name:
+            import re as _re
+            base_prompt = _re.sub(rf"\b{default_name}\b", self.name, base_prompt)
+
         context = f"""
 {system_context}
 

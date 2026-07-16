@@ -31,7 +31,8 @@ logger = logging.getLogger("orchestra.session")
 class Session:
     def __init__(self, session_id: str, action: ActionManager, keystore: KeyStore,
                  scenario: str = "podcast_panel", cast_filter=None,
-                 provider_overrides: Optional[dict] = None):
+                 provider_overrides: Optional[dict] = None,
+                 persona_overrides: Optional[dict] = None):
         self.id = session_id
         self.action = action
         self.keystore = keystore
@@ -40,6 +41,8 @@ class Session:
         # agent_id -> {"base_url", "model_name", "api_key"}: run this persona on
         # a user-chosen OpenAI-compatible endpoint instead of the default provider
         self.provider_overrides = dict(provider_overrides or {})
+        # agent_id -> {"display_name": ...}: user-chosen persona names
+        self.persona_overrides = dict(persona_overrides or {})
         self.created_at = datetime.now().isoformat()
         self.revealed = False   # Blind Panel: provenance reveal sent yet?
         self._orchestrator: Optional[Orchestrator] = None
@@ -52,6 +55,10 @@ class Session:
     def orchestrator(self) -> Orchestrator:
         if self._orchestrator is None:
             configs = get_agent_configs(self.keystore)
+            for agent_id, p in self.persona_overrides.items():
+                if agent_id in configs and p.get("display_name"):
+                    configs[agent_id] = dc_replace(configs[agent_id],
+                                                   name=p["display_name"])
             for agent_id, o in self.provider_overrides.items():
                 if agent_id in configs:
                     configs[agent_id] = dc_replace(configs[agent_id], model=ModelConfig(
@@ -98,6 +105,8 @@ class SessionStore:
         # propagates to existing sessions (rebuilding idle ones).
         self.default_keystore = default_keystore or KeyStore()
         self.provider_overrides: dict = {}
+        # agent_id -> {"display_name": str | None, "avatar_url": str | None}
+        self.persona_overrides: dict = {}
 
     def create(self, keystore: Optional[KeyStore] = None,
                scenario: str = "podcast_panel", cast_filter=None) -> Session:
@@ -107,7 +116,8 @@ class SessionStore:
         action.start_new_action()
         session = Session(session_id, action=action, keystore=ks, scenario=scenario,
                           cast_filter=cast_filter,
-                          provider_overrides=self.provider_overrides)
+                          provider_overrides=self.provider_overrides,
+                          persona_overrides=self.persona_overrides)
         self._sessions[session_id] = session
         self._evict_if_needed()
         logger.info(f"Session created: {session_id} scenario={scenario} "
@@ -161,6 +171,33 @@ class SessionStore:
         existed = self.provider_overrides.pop(agent_id, None) is not None
         for session in self._sessions.values():
             session.provider_overrides.pop(agent_id, None)
+            if session.started:
+                session.rebuild()
+        return existed
+
+    def set_persona(self, agent_id: str, display_name: Optional[str] = None,
+                    avatar_url: Optional[str] = None) -> None:
+        """Customize a persona's display name and/or avatar (all sessions).
+
+        avatar_url is presentation-only; display_name changes the agent's voice
+        (rebuilds started sessions, like key rotation).
+        """
+        entry = self.persona_overrides.setdefault(agent_id, {})
+        rebuild_needed = False
+        if display_name is not None:
+            entry["display_name"] = display_name or None
+            rebuild_needed = True
+        if avatar_url is not None:
+            entry["avatar_url"] = avatar_url or None
+        for session in self._sessions.values():
+            session.persona_overrides[agent_id] = dict(entry)
+            if rebuild_needed and session.started:
+                session.rebuild()
+
+    def clear_persona(self, agent_id: str) -> bool:
+        existed = self.persona_overrides.pop(agent_id, None) is not None
+        for session in self._sessions.values():
+            session.persona_overrides.pop(agent_id, None)
             if session.started:
                 session.rebuild()
         return existed
