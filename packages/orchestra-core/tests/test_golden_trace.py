@@ -14,9 +14,12 @@ def test_podcast_flow_speaker_order(stubbed_cast):
     responses = asyncio.run(orchestrator.process_user_input("What about remote work?"))
 
     speakers = [r.agent_name.lower() for r in responses]
-    # Alex frames; his content mentions "data" -> Elena opens; heat = rico, pat;
-    # Leo's background search lands; Pat closes (opener wasn't pat).
-    assert speakers == ["alex", "elena", "rico", "pat", "leo", "pat"], speakers
+    # Alex frames; routing (LLM stub, matching keyword fallback) opens Elena;
+    # heat = {rico, pat} in parallel (order racy by design); Leo's background
+    # search lands; Pat closes (opener wasn't pat).
+    assert speakers[:2] == ["alex", "elena"], speakers
+    assert set(speakers[2:4]) == {"rico", "pat"}, speakers
+    assert speakers[4:] == ["leo", "pat"], speakers
 
 
 def test_phases_reset_after_run(stubbed_cast):

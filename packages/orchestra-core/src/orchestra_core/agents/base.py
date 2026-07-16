@@ -10,6 +10,7 @@ from ..config.settings import MOTTO
 from ..config.agents import AgentConfig
 from ..providers import get_provider
 from .response import AgentResponse
+from .streaming import EnvelopeStreamParser
 
 logger = logging.getLogger("orchestra.agent")
 
@@ -138,51 +139,84 @@ class Agent:
         context_override: Optional[str] = None,
     ) -> AsyncIterator[dict]:
         """
-        Stream a response from this agent.
-        Yields dicts with keys: type, data
-        - type="thinking" with full thinking text
-        - type="content_chunk" with content word chunks
-        - type="metadata" with signal, urgency, wants_floor
-        - type="done"
+        Stream a response from this agent at real provider speed.
+
+        The JSON envelope is parsed incrementally (see streaming.EnvelopeStreamParser):
+        `thinking` is yielded once its value completes, `content` streams as deltas,
+        and metadata (signal/urgency/wants_floor) is yielded after the stream ends,
+        parsed from the full buffer.
+
+        Yields dicts:
+        - type="thinking" with full thinking text (always precedes content)
+        - type="content_chunk" with content deltas
+        - type="metadata" with signal, urgency, wants_floor (after content)
+        - type="done" with full_content + metadata fields
         """
         self.add_to_memory("user", current_input, speaker)
         messages = self.get_context_messages()
-        
+
         if context_override:
             messages.append({
                 "role": "user",
                 "content": f"[DIRECTOR NOTE]: {context_override}"
             })
-        
+
         try:
             logger.debug(f"{self.name}: Starting streaming response...")
-            
-            # Buffer the full stream first (models output JSON)
-            buffer = []
+
+            parser = EnvelopeStreamParser()
+            started = False
             async for chunk in self.provider.generate_stream(
                 self.system_prompt,
                 messages,
             ):
-                buffer.append(chunk)
-            
-            raw_response = "".join(buffer)
-            logger.debug(f"{self.name}: Buffered {len(raw_response)} chars")
-            
-            # Parse the JSON response
-            response_data = self._parse_response(raw_response)
-            self.add_to_memory("assistant", response_data["content"])
-            
-            # 1. Yield thinking as a complete block first
-            thinking = response_data.get("thinking", "")
-            if thinking:
+                for kind, text in parser.feed(chunk):
+                    if kind == "thinking":
+                        started = True
+                        yield {
+                            "type": "thinking",
+                            "data": text,
+                            "agent_name": self.name,
+                            "agent_role": self.role,
+                        }
+                    else:
+                        if not started:
+                            # Ensure clients see an agent-start (thinking) event
+                            # before any content lands.
+                            started = True
+                            yield {
+                                "type": "thinking",
+                                "data": "",
+                                "agent_name": self.name,
+                                "agent_role": self.role,
+                            }
+                        yield {
+                            "type": "content_chunk",
+                            "data": text,
+                            "agent_name": self.name,
+                        }
+
+            # Authoritative parse of the complete buffer
+            response_data = self._parse_response(parser.raw)
+            content = response_data.get("content", "")
+            self.add_to_memory("assistant", content)
+
+            if not parser.content_emitted and content:
+                # Envelope never streamed (plain prose / unexpected shape):
+                # emit the parsed content as a single chunk now.
+                if not started:
+                    yield {
+                        "type": "thinking",
+                        "data": response_data.get("thinking", ""),
+                        "agent_name": self.name,
+                        "agent_role": self.role,
+                    }
                 yield {
-                    "type": "thinking",
-                    "data": thinking,
+                    "type": "content_chunk",
+                    "data": content,
                     "agent_name": self.name,
-                    "agent_role": self.role,
                 }
-            
-            # 2. Yield metadata
+
             yield {
                 "type": "metadata",
                 "agent_name": self.name,
@@ -191,27 +225,18 @@ class Agent:
                 "urgency": response_data.get("urgency", 1),
                 "wants_floor": response_data.get("wants_floor", False),
             }
-            
-            # 3. Stream content in word-sized chunks
-            content = response_data.get("content", "")
-            words = content.split(" ")
-            for i, word in enumerate(words):
-                chunk = word if i == len(words) - 1 else word + " "
-                yield {
-                    "type": "content_chunk",
-                    "data": chunk,
-                    "agent_name": self.name,
-                }
-                await asyncio.sleep(0.02)  # ~50 words/sec for natural feel
-            
-            # 4. Done
+
             yield {
                 "type": "done",
                 "agent_name": self.name,
                 "agent_role": self.role,
                 "full_content": content,
+                "thinking": response_data.get("thinking", ""),
+                "signal": response_data.get("signal", "none"),
+                "urgency": response_data.get("urgency", 1),
+                "wants_floor": response_data.get("wants_floor", False),
             }
-            
+
         except Exception as e:
             import traceback
             logger.error(f"{self.name}: Streaming error: {e}")

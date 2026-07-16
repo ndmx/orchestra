@@ -40,8 +40,18 @@ class StubProvider:
         m = re.search(r"# You Are (\w+)", system_prompt)
         return (m.group(1) if m else "alex").lower()
 
+    # Routing decision returned when Alex's director prompt is detected.
+    # route_to matches what keyword routing would pick, keeping one golden trace.
+    ROUTING = {"thinking": "Elena will pressure-test this.",
+               "content": "Elena, take it.", "route_to": "elena",
+               "energy": "medium", "move": "react"}
+
     async def generate(self, system_prompt, messages, temperature=None):
         name = self._persona(system_prompt)
+        last = messages[-1]["content"] if messages else ""
+        if name == "alex" and "Make the call" in last:
+            StubProvider.calls.append("alex:routing")
+            return json.dumps(self.ROUTING)
         StubProvider.calls.append(name)
         return json.dumps(SCRIPTS.get(name, SCRIPTS["alex"]))
 

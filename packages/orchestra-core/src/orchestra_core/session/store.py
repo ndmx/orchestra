@@ -26,10 +26,12 @@ logger = logging.getLogger("orchestra.session")
 
 
 class Session:
-    def __init__(self, session_id: str, action: ActionManager, keystore: KeyStore):
+    def __init__(self, session_id: str, action: ActionManager, keystore: KeyStore,
+                 scenario: str = "podcast_panel"):
         self.id = session_id
         self.action = action
         self.keystore = keystore
+        self.scenario = scenario
         self.created_at = datetime.now().isoformat()
         self._orchestrator: Optional[Orchestrator] = None
 
@@ -41,7 +43,8 @@ class Session:
     def orchestrator(self) -> Orchestrator:
         if self._orchestrator is None:
             self._orchestrator = Orchestrator(
-                agent_configs=get_agent_configs(self.keystore)
+                agent_configs=get_agent_configs(self.keystore),
+                scenario=self.scenario,
             )
         return self._orchestrator
 
@@ -76,15 +79,17 @@ class SessionStore:
         # propagates to existing sessions (rebuilding idle ones).
         self.default_keystore = default_keystore or KeyStore()
 
-    def create(self, keystore: Optional[KeyStore] = None) -> Session:
+    def create(self, keystore: Optional[KeyStore] = None,
+               scenario: str = "podcast_panel") -> Session:
         ks = keystore or self.default_keystore.copy()
         session_id = uuid.uuid4().hex[:12]
         action = ActionManager(chats_dir=self._chats_dir)
         action.start_new_action()
-        session = Session(session_id, action=action, keystore=ks)
+        session = Session(session_id, action=action, keystore=ks, scenario=scenario)
         self._sessions[session_id] = session
         self._evict_if_needed()
-        logger.info(f"Session created: {session_id} ({len(self._sessions)} active)")
+        logger.info(f"Session created: {session_id} scenario={scenario} "
+                    f"({len(self._sessions)} active)")
         return session
 
     def get(self, session_id: str) -> Optional[Session]:
@@ -93,12 +98,13 @@ class SessionStore:
             self._sessions.move_to_end(session_id)
         return session
 
-    def get_or_create(self, session_id: Optional[str] = None) -> Session:
+    def get_or_create(self, session_id: Optional[str] = None,
+                      scenario: str = "podcast_panel") -> Session:
         if session_id:
             existing = self.get(session_id)
             if existing:
                 return existing
-        return self.create()
+        return self.create(scenario=scenario)
 
     def close(self, session_id: str) -> None:
         session = self._sessions.pop(session_id, None)

@@ -39,6 +39,7 @@ from orchestra_core.protocol import (
     ContentChunkEvent,
     DoneEvent,
     ErrorEvent,
+    PhaseChangedEvent,
     SessionCreatedEvent,
 )
 from orchestra_core.session import ActionManager, SessionStore
@@ -214,7 +215,10 @@ async def chat(message: ChatMessage):
 async def websocket_chat(websocket: WebSocket):
     """Streaming endpoint. Optional ?session_id= resumes an existing session."""
     await websocket.accept()
-    session = sessions.get_or_create(websocket.query_params.get("session_id"))
+    session = sessions.get_or_create(
+        websocket.query_params.get("session_id"),
+        scenario=websocket.query_params.get("scenario", "podcast_panel"),
+    )
     sid = session.id
     await websocket.send_json(SessionCreatedEvent(session_id=sid).to_wire())
     logger.info(f"WebSocket connected to session {sid}")
@@ -296,6 +300,11 @@ async def websocket_chat(websocket: WebSocket):
                         await websocket.send_json(AgentErrorEvent(
                             agent_id=agent_id or "unknown",
                             message=event.get("data", "Unknown error"),
+                        ).to_wire())
+
+                    elif etype == "phase":
+                        await websocket.send_json(PhaseChangedEvent(
+                            phase=event.get("phase", ""),
                         ).to_wire())
 
                     elif etype == "all_done":

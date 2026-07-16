@@ -1,0 +1,13 @@
+# One-on-one conversation — the product orchestra_chat was meant to be,
+# expressed as a data file instead of a forked codebase.
+name: chat_1on1
+description: Direct 1:1 conversation with a single agent
+cast: [elena]
+moderator: null
+routing: keyword
+
+steps:
+  - phase: exploration
+    speaker: elena
+    said_by: guest
+    prompt: "{user_input}"
