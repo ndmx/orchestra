@@ -8,18 +8,14 @@ Entry point for the PyQt6 desktop application.
 import sys
 from pathlib import Path
 
-# Setup paths
+# python_opt modules (ui, config) are imported flat from this directory
 PYTHON_OPT_ROOT = Path(__file__).parent
-PROJECT_ROOT = PYTHON_OPT_ROOT.parent
-
-# Add both python_opt and project root (for shared) to path
 sys.path.insert(0, str(PYTHON_OPT_ROOT))
-sys.path.insert(0, str(PROJECT_ROOT))
 
 from PyQt6.QtWidgets import QApplication
 from PyQt6.QtGui import QFont
 
-from shared.utils import setup_logging
+from orchestra_core.utils import setup_logging
 from ui import OrchestraWindow
 
 

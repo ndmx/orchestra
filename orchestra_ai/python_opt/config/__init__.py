@@ -11,4 +11,4 @@ from .settings import (
 )
 
 # Re-export shared config
-from shared.config import ModelConfig, get_model_configs, AgentConfig, get_agent_configs
+from orchestra_core.config import ModelConfig, get_model_configs, AgentConfig, get_agent_configs

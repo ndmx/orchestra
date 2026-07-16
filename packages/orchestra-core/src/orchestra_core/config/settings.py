@@ -4,15 +4,14 @@ Shared settings and paths for Orchestra.
 
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import find_dotenv, load_dotenv
 
-# Shared paths
-SHARED_ROOT = Path(__file__).parent.parent
-PROMPTS_DIR = SHARED_ROOT / "agents" / "prompts"
+# Package paths (valid wherever orchestra_core is installed)
+PACKAGE_ROOT = Path(__file__).parent.parent
+PROMPTS_DIR = PACKAGE_ROOT / "agents" / "prompts"
 
-# Load environment variables from project root
-PROJECT_ROOT = SHARED_ROOT.parent
-load_dotenv(PROJECT_ROOT / ".env")
+# Load environment variables from the nearest .env up from the working directory
+load_dotenv(find_dotenv(usecwd=True))
 
 # Timing configurations (in seconds)
 TIMING = {

@@ -2,20 +2,15 @@
 Orchestra Web API - FastAPI backend for the web interface.
 """
 
-import sys
 from pathlib import Path
 
-# Setup paths to use shared modules
 BACKEND_ROOT = Path(__file__).parent
 WEB_OPT_ROOT = BACKEND_ROOT.parent
-PROJECT_ROOT = WEB_OPT_ROOT.parent
 CHATS_DIR = WEB_OPT_ROOT / "chats"
 CHATS_DIR.mkdir(exist_ok=True)
 
-sys.path.insert(0, str(PROJECT_ROOT))
-
-from dotenv import load_dotenv
-load_dotenv(PROJECT_ROOT / ".env")
+from dotenv import find_dotenv, load_dotenv
+load_dotenv(find_dotenv(usecwd=True))
 
 import asyncio
 import json
@@ -28,7 +23,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from shared import Orchestrator, get_agent_configs, TIMING, MOTTO
+from orchestra_core import Orchestrator, get_agent_configs, TIMING, MOTTO
 
 # Setup logging
 logging.basicConfig(

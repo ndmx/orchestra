@@ -11,8 +11,6 @@ from .models import ModelConfig, get_model_configs
 
 def get_api_key(key_name: str) -> str:
     """Get an API key from environment."""
-    from .settings import PROJECT_ROOT
-    
     key = os.getenv(key_name)
     if not key:
         raise ValueError(f"Missing API key: {key_name}")

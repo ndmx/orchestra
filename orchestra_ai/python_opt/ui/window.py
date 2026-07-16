@@ -13,7 +13,7 @@ from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QFont
 
 from config import ASSETS_DIR
-from shared.orchestration import Orchestrator
+from orchestra_core.orchestration import Orchestrator
 from action import ActionManager
 from .signals import SignalBridge
 from .chat import ChatWindow
