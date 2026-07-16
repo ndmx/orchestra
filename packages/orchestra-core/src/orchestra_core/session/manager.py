@@ -5,15 +5,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from config import CHATS_DIR
 from .models import ChatMetadata
 
 
 class ActionManager:
     """Manages Orchestra action/chat persistence."""
-    
-    def __init__(self, chats_dir: Path = CHATS_DIR):
-        self.chats_dir = chats_dir
+
+    def __init__(self, chats_dir: Path | str = "chats"):
+        self.chats_dir = Path(chats_dir)
         self.chats_dir.mkdir(exist_ok=True)
         self.current_chat_id: Optional[str] = None
         self.current_chat_data: dict = {}

@@ -14,7 +14,8 @@ from PyQt6.QtGui import QFont
 
 from config import ASSETS_DIR
 from orchestra_core.orchestration import Orchestrator
-from action import ActionManager
+from orchestra_core.session import ActionManager
+from config import CHATS_DIR
 from .signals import SignalBridge
 from .chat import ChatWindow
 from .sidebar import create_agent_sidebar, create_chats_sidebar, get_agent_prompt
@@ -27,7 +28,7 @@ class OrchestraWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.orchestrator: Optional[Orchestrator] = None
-        self.session_manager = ActionManager()
+        self.session_manager = ActionManager(chats_dir=CHATS_DIR)
         self.signals = SignalBridge()
         self.agent_cards = {}
         self.agent_colors = {}
