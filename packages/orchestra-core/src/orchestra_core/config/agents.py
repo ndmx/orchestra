@@ -2,19 +2,12 @@
 Agent configurations.
 """
 
-import os
 from dataclasses import dataclass
+from typing import Optional
 
+from ..keystore import KeyStore
 from .settings import PROMPTS_DIR
 from .models import ModelConfig, get_model_configs
-
-
-def get_api_key(key_name: str) -> str:
-    """Get an API key from environment."""
-    key = os.getenv(key_name)
-    if not key:
-        raise ValueError(f"Missing API key: {key_name}")
-    return key
 
 
 @dataclass
@@ -27,9 +20,9 @@ class AgentConfig:
     color: str
 
 
-def get_agent_configs() -> dict[str, AgentConfig]:
-    """Get configurations for all Orchestra agents."""
-    models = get_model_configs()
+def get_agent_configs(keystore: Optional[KeyStore] = None) -> dict[str, AgentConfig]:
+    """Get configurations for all Orchestra agents (keys via the given KeyStore)."""
+    models = get_model_configs(keystore)
     
     return {
         "alex": AgentConfig(

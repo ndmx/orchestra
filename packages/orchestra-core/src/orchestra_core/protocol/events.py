@@ -1,0 +1,108 @@
+"""
+Typed WebSocket/client event protocol.
+
+This formalizes the wire format the web frontend already speaks (`useWebSocket.ts`):
+`ack`, `agent_start`, `agent_metadata`, `content_chunk`, `agent_done`, `agent_error`,
+`done`, `error` — plus session and phase events introduced with multi-session support.
+
+Every event serializes with `.to_wire()` and parses with `parse_event(dict)`. The
+`type` literal is the discriminator. All surfaces (web, desktop, video) should speak
+only these events; orchestrator-internal dicts get translated at the boundary until
+the engine emits protocol events natively.
+"""
+
+from typing import Annotated, Literal, Optional, Union
+
+from pydantic import BaseModel, Field, TypeAdapter
+
+
+class _Event(BaseModel):
+    """Base event; session_id is optional for single-session clients."""
+
+    session_id: Optional[str] = None
+
+    def to_wire(self) -> dict:
+        return self.model_dump(exclude_none=True)
+
+
+class SessionCreatedEvent(_Event):
+    type: Literal["session_created"] = "session_created"
+    session_id: str
+
+
+class AckEvent(_Event):
+    type: Literal["ack"] = "ack"
+    content: str
+
+
+class AgentStartEvent(_Event):
+    type: Literal["agent_start"] = "agent_start"
+    agent_id: str
+    agent_name: str
+    agent_role: str = ""
+    thinking: str = ""
+    timestamp: str = ""
+
+
+class AgentMetadataEvent(_Event):
+    type: Literal["agent_metadata"] = "agent_metadata"
+    agent_id: str
+    signal: str = "none"
+    urgency: int = 1
+    wants_floor: bool = False
+
+
+class ContentChunkEvent(_Event):
+    type: Literal["content_chunk"] = "content_chunk"
+    agent_id: str
+    chunk: str
+
+
+class AgentDoneEvent(_Event):
+    type: Literal["agent_done"] = "agent_done"
+    agent_id: str
+    full_content: str = ""
+
+
+class AgentErrorEvent(_Event):
+    type: Literal["agent_error"] = "agent_error"
+    agent_id: str
+    message: str
+
+
+class PhaseChangedEvent(_Event):
+    type: Literal["phase_changed"] = "phase_changed"
+    phase: str
+
+
+class DoneEvent(_Event):
+    type: Literal["done"] = "done"
+
+
+class ErrorEvent(_Event):
+    type: Literal["error"] = "error"
+    message: str
+
+
+Event = Annotated[
+    Union[
+        SessionCreatedEvent,
+        AckEvent,
+        AgentStartEvent,
+        AgentMetadataEvent,
+        ContentChunkEvent,
+        AgentDoneEvent,
+        AgentErrorEvent,
+        PhaseChangedEvent,
+        DoneEvent,
+        ErrorEvent,
+    ],
+    Field(discriminator="type"),
+]
+
+_adapter: TypeAdapter = TypeAdapter(Event)
+
+
+def parse_event(data: dict) -> Event:
+    """Parse a wire dict into a typed event (raises on unknown/invalid)."""
+    return _adapter.validate_python(data)

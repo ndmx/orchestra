@@ -1,5 +1,12 @@
 """
 Orchestra Web API - FastAPI backend for the web interface.
+
+Phase 2 architecture:
+- No module-global conversation state: every client gets a Session (own orchestrator,
+  own transcript, own KeyStore) from a SessionStore.
+- API keys are never written to os.environ. `POST /api-keys` updates the process-local
+  default KeyStore that seeds *new* sessions (local, single-user semantics).
+- All WebSocket traffic uses the typed protocol in orchestra_core.protocol.
 """
 
 from pathlib import Path
@@ -12,83 +19,47 @@ CHATS_DIR.mkdir(exist_ok=True)
 from dotenv import find_dotenv, load_dotenv
 load_dotenv(find_dotenv(usecwd=True))
 
-import asyncio
 import json
 import logging
-import os
-from typing import Optional, List, Dict
+from contextlib import asynccontextmanager
 from datetime import datetime
+from typing import Optional
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from orchestra_core import Orchestrator, get_agent_configs, TIMING, MOTTO
+from orchestra_core import get_agent_configs, MOTTO
+from orchestra_core.protocol import (
+    AckEvent,
+    AgentDoneEvent,
+    AgentErrorEvent,
+    AgentMetadataEvent,
+    AgentStartEvent,
+    ContentChunkEvent,
+    DoneEvent,
+    ErrorEvent,
+    SessionCreatedEvent,
+)
+from orchestra_core.session import ActionManager, SessionStore
 
-# Setup logging
 logging.basicConfig(
-    level=logging.DEBUG,
+    level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger("orchestra.web")
 
-# Create FastAPI app
-app = FastAPI(
-    title="Orchestra API",
-    description="Multi-Agent AI Discussion Platform",
-    version="1.0.0",
-)
 
-# CORS for frontend
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-# Global state
-orchestrator: Optional[Orchestrator] = None
-current_chat: List[dict] = []
-current_chat_id: Optional[str] = None
-dynamic_api_keys: Dict[str, str] = {}
-
-
-def apply_api_keys(keys: ApiKeysUpdate) -> None:
-    """Apply API keys to environment and global state."""
-    global dynamic_api_keys
-
-    if keys.openai:
-        os.environ['OPENAI_API_KEY'] = keys.openai
-        dynamic_api_keys['OPENAI_API_KEY'] = keys.openai
-
-    if keys.anthropic:
-        os.environ['ANTHROPIC_API_KEY'] = keys.anthropic
-        dynamic_api_keys['ANTHROPIC_API_KEY'] = keys.anthropic
-
-    if keys.google:
-        os.environ['GOOGLE_API_KEY'] = keys.google
-        dynamic_api_keys['GOOGLE_API_KEY'] = keys.google
-
-    if keys.xai:
-        os.environ['XAI_API_KEY'] = keys.xai
-        dynamic_api_keys['XAI_API_KEY'] = keys.xai
-
-    if keys.heygen:
-        os.environ['HEYGEN_API_KEY'] = keys.heygen
-        dynamic_api_keys['HEYGEN_API_KEY'] = keys.heygen
-
-    logger.info(f"Applied {len([k for k in [keys.openai, keys.anthropic, keys.google, keys.xai, keys.heygen] if k])} API keys")
-
+# --- Request/response models (defined before use) ---
 
 class ChatMessage(BaseModel):
     """Input message from user."""
     content: str
+    session_id: Optional[str] = None
 
 
 class ApiKeysUpdate(BaseModel):
-    """API keys from frontend."""
+    """API keys from frontend (stored process-locally, never in os.environ)."""
     openai: Optional[str] = None
     anthropic: Optional[str] = None
     google: Optional[str] = None
@@ -97,7 +68,6 @@ class ApiKeysUpdate(BaseModel):
 
 
 class AgentInfo(BaseModel):
-    """Agent information for frontend."""
     id: str
     name: str
     role: str
@@ -105,7 +75,6 @@ class AgentInfo(BaseModel):
 
 
 class ChatResponse(BaseModel):
-    """Response from an agent."""
     agent_id: str
     agent_name: str
     agent_role: str
@@ -116,125 +85,90 @@ class ChatResponse(BaseModel):
 
 
 class ChatSummary(BaseModel):
-    """Summary of a saved chat."""
     id: str
     title: str
     created_at: str
     message_count: int
 
 
-def save_chat():
-    """Save current chat to disk."""
-    global current_chat, current_chat_id
-    if not current_chat or not current_chat_id:
-        return
-    
-    filepath = CHATS_DIR / f"{current_chat_id}.json"
-    data = {
-        "id": current_chat_id,
-        "title": current_chat[0]["content"][:50] if current_chat else "Untitled",
-        "created_at": current_chat_id,
-        "messages": current_chat,
-    }
-    with open(filepath, "w") as f:
-        json.dump(data, f, indent=2)
-    logger.info(f"Saved chat: {filepath}")
+# --- App state ---
+
+sessions = SessionStore(chats_dir=CHATS_DIR)
+
+KEY_ENV_NAMES = {
+    "openai": "OPENAI_API_KEY",
+    "anthropic": "ANTHROPIC_API_KEY",
+    "google": "GOOGLE_API_KEY",
+    "xai": "XAI_API_KEY",
+    "heygen": "HEYGEN_API_KEY",
+}
 
 
-def start_new_chat():
-    """Start a new chat session."""
-    global current_chat, current_chat_id
-    if current_chat:
-        save_chat()
-    current_chat_id = datetime.now().strftime("%Y%m%d_%H%M%S")
-    current_chat = []
-    logger.info(f"Started new chat: {current_chat_id}")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    logger.info("Orchestra backend ready (sessions are created per client)")
+    yield
 
 
-@app.on_event("startup")
-async def startup():
-    """Initialize orchestrator on startup."""
-    global orchestrator
-    logger.info("Initializing Orchestra...")
-    try:
-        orchestrator = Orchestrator()
-        start_new_chat()
-        logger.info("Orchestra ready")
-    except Exception as e:
-        logger.error(f"Failed to initialize: {e}")
-        import traceback
-        traceback.print_exc()
+app = FastAPI(
+    title="Orchestra API",
+    description="Multi-Agent AI Discussion Platform",
+    version="2.0.0",
+    lifespan=lifespan,
+)
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# --- Routes ---
 
 @app.get("/")
 async def root():
-    """Health check."""
-    return {"status": "ok", "service": "orchestra-api", "motto": MOTTO}
+    return {"status": "ok", "service": "orchestra-api", "motto": MOTTO,
+            "active_sessions": len(sessions)}
 
 
 @app.get("/agents", response_model=list[AgentInfo])
 async def get_agents():
-    """Get list of all agents."""
-    configs = get_agent_configs()
+    configs = get_agent_configs(sessions.default_keystore)
     return [
-        AgentInfo(
-            id=agent_id,
-            name=config.name,
-            role=config.role,
-            color=config.color,
-        )
-        for agent_id, config in configs.items()
+        AgentInfo(id=agent_id, name=c.name, role=c.role, color=c.color)
+        for agent_id, c in configs.items()
     ]
 
 
 @app.get("/chats", response_model=list[ChatSummary])
 async def list_chats():
-    """List all saved chats."""
-    chats = []
-    for filepath in sorted(CHATS_DIR.glob("*.json"), reverse=True):
-        try:
-            with open(filepath) as f:
-                data = json.load(f)
-                chats.append(ChatSummary(
-                    id=data.get("id", filepath.stem),
-                    title=data.get("title", "Untitled"),
-                    created_at=data.get("created_at", ""),
-                    message_count=len(data.get("messages", [])),
-                ))
-        except Exception:
-            continue
-    return chats
+    manager = ActionManager(chats_dir=CHATS_DIR)
+    return [
+        ChatSummary(id=m.id, title=m.title, created_at=m.created_at,
+                    message_count=m.message_count)
+        for m in manager.list_chats()
+    ]
 
 
 @app.get("/chats/{chat_id}")
 async def get_chat(chat_id: str):
-    """Get a specific chat by ID."""
-    filepath = CHATS_DIR / f"{chat_id}.json"
-    if not filepath.exists():
+    data = ActionManager(chats_dir=CHATS_DIR).load_chat(chat_id)
+    if data is None:
         raise HTTPException(status_code=404, detail="Chat not found")
-    with open(filepath) as f:
-        return json.load(f)
+    return data
 
 
 @app.post("/chat", response_model=list[ChatResponse])
 async def chat(message: ChatMessage):
-    """
-    Send a message and get all agent responses.
-    For simple request/response flow (not streaming).
-    """
-    global orchestrator, current_chat
-    if not orchestrator:
-        raise HTTPException(status_code=503, detail="Orchestrator not ready")
-    
-    # Log user message
-    current_chat.append({
-        "type": "user",
-        "content": message.content,
-        "timestamp": datetime.now().isoformat(),
-    })
-    
-    responses = await orchestrator.process_user_input(message.content)
-    
+    """Non-streaming request/response flow."""
+    session = sessions.get_or_create(message.session_id)
+    session.action.add_message("guest", message.content, session.orchestrator.state.phase.value)
+
+    responses = await session.orchestrator.process_user_input(message.content)
+
     result = []
     for r in responses:
         resp = ChatResponse(
@@ -247,211 +181,151 @@ async def chat(message: ChatMessage):
             timestamp=datetime.now().isoformat(),
         )
         result.append(resp)
-        
-        # Log agent message
-        current_chat.append({
-            "type": "agent",
-            "agent_id": r.agent_name.lower(),
-            "agent_name": r.agent_name,
-            "content": r.content,
-            "thinking": r.thinking or "",
-            "signal": r.signal or "none",
-            "timestamp": resp.timestamp,
-        })
-    
-    save_chat()
+        session.action.add_message(
+            r.agent_name.lower(), r.content, session.orchestrator.state.phase.value,
+            metadata={"thinking": r.thinking or "", "signal": r.signal or "none"},
+        )
+
+    session.action.save_current_chat()
     return result
 
 
 @app.websocket("/ws/chat")
 async def websocket_chat(websocket: WebSocket):
-    """
-    WebSocket endpoint for streaming agent responses.
-    Messages are streamed as they're generated.
-    """
-    global orchestrator, current_chat
+    """Streaming endpoint. Optional ?session_id= resumes an existing session."""
     await websocket.accept()
-    logger.info("WebSocket connection opened")
-    
-    if not orchestrator:
-        await websocket.send_json({"error": "Orchestrator not ready"})
-        await websocket.close()
-        return
-    
-    # Track current agent for chat logging
-    current_agent_data = {}
-    
+    session = sessions.get_or_create(websocket.query_params.get("session_id"))
+    sid = session.id
+    await websocket.send_json(SessionCreatedEvent(session_id=sid).to_wire())
+    logger.info(f"WebSocket connected to session {sid}")
+
+    # Accumulate streamed content PER AGENT: the heat phase interleaves multiple
+    # agents' chunks, so a single "current agent" buffer garbles the transcript.
+    agent_content: dict[str, str] = {}
+    agent_meta: dict[str, dict] = {}
+
     try:
         while True:
-            # Receive message from client
             data = await websocket.receive_text()
             message = json.loads(data)
             user_input = message.get("content", "")
-            
             if not user_input:
                 continue
-            
-            logger.info(f"Received: {user_input[:50]}...")
-            
-            # Log user message
-            current_chat.append({
-                "type": "user",
-                "content": user_input,
-                "timestamp": datetime.now().isoformat(),
-            })
-            
-            # Send acknowledgment
-            await websocket.send_json({
-                "type": "ack",
-                "content": user_input,
-            })
-            
-            # Process and stream responses
+
+            session.action.add_message("guest", user_input,
+                                       session.orchestrator.state.phase.value)
+            await websocket.send_json(AckEvent(content=user_input).to_wire())
+
+            agent_content.clear()
+            agent_meta.clear()
+
             try:
-                async for event in orchestrator.process_user_input_stream(user_input):
-                    event_type = event.get("type")
-                    
-                    if event_type == "thinking":
-                        # Send thinking as a complete block
-                        await websocket.send_json({
-                            "type": "agent_start",
-                            "agent_id": event["agent_name"].lower(),
-                            "agent_name": event["agent_name"],
-                            "agent_role": event.get("agent_role", ""),
+                async for event in session.orchestrator.process_user_input_stream(user_input):
+                    etype = event.get("type")
+                    agent_id = (event.get("agent_name") or "").lower()
+
+                    if etype == "thinking":
+                        agent_meta[agent_id] = {
                             "thinking": event["data"],
-                            "timestamp": datetime.now().isoformat(),
-                        })
-                        current_agent_data = {
-                            "agent_name": event["agent_name"],
                             "agent_role": event.get("agent_role", ""),
-                            "thinking": event["data"],
-                            "content": "",
                         }
-                    
-                    elif event_type == "metadata":
-                        # If no thinking was sent, send agent_start now
-                        if not current_agent_data.get("agent_name") or current_agent_data["agent_name"] != event["agent_name"]:
-                            await websocket.send_json({
-                                "type": "agent_start",
-                                "agent_id": event["agent_name"].lower(),
-                                "agent_name": event["agent_name"],
-                                "agent_role": event.get("agent_role", ""),
-                                "thinking": "",
-                                "timestamp": datetime.now().isoformat(),
-                            })
-                            current_agent_data = {
-                                "agent_name": event["agent_name"],
-                                "agent_role": event.get("agent_role", ""),
-                                "thinking": "",
-                                "content": "",
-                            }
-                        
-                        # Send metadata
-                        await websocket.send_json({
-                            "type": "agent_metadata",
-                            "agent_id": event["agent_name"].lower(),
-                            "signal": event.get("signal", "none"),
-                            "urgency": event.get("urgency", 1),
-                            "wants_floor": event.get("wants_floor", False),
-                        })
-                    
-                    elif event_type == "content_chunk":
-                        # Stream content chunk
-                        await websocket.send_json({
-                            "type": "content_chunk",
-                            "agent_id": event["agent_name"].lower(),
-                            "chunk": event["data"],
-                        })
-                        current_agent_data["content"] += event["data"]
-                    
-                    elif event_type == "done":
-                        # Agent finished
-                        await websocket.send_json({
-                            "type": "agent_done",
-                            "agent_id": event["agent_name"].lower(),
-                            "full_content": event.get("full_content", ""),
-                        })
-                        
-                        # Log to chat
-                        if current_agent_data.get("agent_name"):
-                            current_chat.append({
-                                "type": "agent",
-                                "agent_id": current_agent_data["agent_name"].lower(),
-                                "agent_name": current_agent_data["agent_name"],
-                                "content": current_agent_data.get("content", event.get("full_content", "")),
-                                "thinking": current_agent_data.get("thinking", ""),
-                                "signal": "none",
-                                "timestamp": datetime.now().isoformat(),
-                            })
-                        current_agent_data = {}
-                    
-                    elif event_type == "error":
-                        await websocket.send_json({
-                            "type": "agent_error",
-                            "agent_id": event["agent_name"].lower(),
-                            "message": event.get("data", "Unknown error"),
-                        })
-                    
-                    elif event_type == "all_done":
-                        # All agents finished
-                        save_chat()
-                        await websocket.send_json({"type": "done"})
-                
+                        await websocket.send_json(AgentStartEvent(
+                            agent_id=agent_id,
+                            agent_name=event["agent_name"],
+                            agent_role=event.get("agent_role", ""),
+                            thinking=event["data"],
+                            timestamp=datetime.now().isoformat(),
+                        ).to_wire())
+
+                    elif etype == "metadata":
+                        if agent_id not in agent_meta:
+                            agent_meta[agent_id] = {"thinking": "",
+                                                    "agent_role": event.get("agent_role", "")}
+                            await websocket.send_json(AgentStartEvent(
+                                agent_id=agent_id,
+                                agent_name=event["agent_name"],
+                                agent_role=event.get("agent_role", ""),
+                                timestamp=datetime.now().isoformat(),
+                            ).to_wire())
+                        await websocket.send_json(AgentMetadataEvent(
+                            agent_id=agent_id,
+                            signal=event.get("signal", "none"),
+                            urgency=event.get("urgency", 1),
+                            wants_floor=event.get("wants_floor", False),
+                        ).to_wire())
+
+                    elif etype == "content_chunk":
+                        agent_content[agent_id] = agent_content.get(agent_id, "") + event["data"]
+                        await websocket.send_json(ContentChunkEvent(
+                            agent_id=agent_id, chunk=event["data"],
+                        ).to_wire())
+
+                    elif etype == "done":
+                        full = event.get("full_content", "") or agent_content.get(agent_id, "")
+                        await websocket.send_json(AgentDoneEvent(
+                            agent_id=agent_id, full_content=full,
+                        ).to_wire())
+                        meta = agent_meta.get(agent_id, {})
+                        session.action.add_message(
+                            agent_id, full, session.orchestrator.state.phase.value,
+                            metadata={"thinking": meta.get("thinking", "")},
+                        )
+                        agent_content.pop(agent_id, None)
+
+                    elif etype == "error":
+                        await websocket.send_json(AgentErrorEvent(
+                            agent_id=agent_id or "unknown",
+                            message=event.get("data", "Unknown error"),
+                        ).to_wire())
+
+                    elif etype == "all_done":
+                        session.action.save_current_chat()
+                        await websocket.send_json(DoneEvent().to_wire())
+
             except Exception as e:
-                logger.error(f"Error processing: {e}")
-                import traceback
-                traceback.print_exc()
-                await websocket.send_json({
-                    "type": "error",
-                    "message": str(e),
-                })
-    
+                logger.exception("Error processing user input")
+                await websocket.send_json(ErrorEvent(message=str(e)).to_wire())
+
     except WebSocketDisconnect:
-        logger.info("WebSocket connection closed")
-        save_chat()
-    except Exception as e:
-        logger.error(f"WebSocket error: {e}")
-        import traceback
-        traceback.print_exc()
+        logger.info(f"WebSocket disconnected from session {sid}")
+        session.action.save_current_chat()
+    except Exception:
+        logger.exception("WebSocket error")
+        session.action.save_current_chat()
 
 
 @app.post("/reset")
-async def reset_session():
-    """Reset the conversation session."""
-    global orchestrator
-    if orchestrator:
-        orchestrator.clear_session()
-    start_new_chat()
-    return {"status": "ok", "message": "Session reset"}
+async def reset_session(session_id: Optional[str] = None):
+    if session_id:
+        session = sessions.get(session_id)
+        if session:
+            session.reset()
+            return {"status": "ok", "message": f"Session {session_id} reset"}
+        raise HTTPException(status_code=404, detail="Session not found")
+    return {"status": "ok", "message": "No session specified; new connections start fresh"}
 
 
 @app.post("/api-keys")
 async def update_api_keys(keys: ApiKeysUpdate):
-    """Update API keys dynamically from frontend."""
-    global orchestrator
-    try:
-        apply_api_keys(keys)
+    """Store keys in the process-local default KeyStore (seeds new sessions).
 
-        # Reinitialize orchestrator with new keys
-        orchestrator = Orchestrator()
-        logger.info("Orchestrator reinitialized with new API keys")
+    Keys are NEVER written to os.environ and never echoed back.
+    """
+    provided = {}
+    for field_name, env_name in KEY_ENV_NAMES.items():
+        value = getattr(keys, field_name)
+        if value:
+            sessions.default_keystore.set(env_name, value)
+            provided[field_name] = True
+        else:
+            provided[field_name] = False
 
-        return {
-            "status": "ok",
-            "message": "API keys updated successfully",
-            "keys_provided": {
-                "openai": bool(keys.openai),
-                "anthropic": bool(keys.anthropic),
-                "google": bool(keys.google),
-                "xai": bool(keys.xai),
-                "heygen": bool(keys.heygen),
-            }
-        }
-    except Exception as e:
-        logger.error(f"Failed to update API keys: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+    logger.info(f"API keys updated for: {[k for k, v in provided.items() if v]}")
+    return {"status": "ok", "message": "API keys updated for new sessions",
+            "keys_provided": provided}
 
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000, log_level="debug")
+    # Localhost only: this server holds API keys and has no auth.
+    uvicorn.run(app, host="127.0.0.1", port=8000, log_level="info")

@@ -19,11 +19,16 @@ class Orchestrator:
     Coordinates all agents and maintains conversation state.
     """
     
-    def __init__(self, log_callback: Optional[Callable[[str], None]] = None):
+    def __init__(
+        self,
+        log_callback: Optional[Callable[[str], None]] = None,
+        agent_configs: Optional[dict] = None,
+    ):
         self.agents: dict[str, Agent] = {}
         self.state = ConversationState()
         self.conversation_log: list[dict] = []
         self.log_callback = log_callback
+        self._agent_configs = agent_configs
         self._initialize_agents()
     
     def _log(self, message: str):
@@ -35,7 +40,7 @@ class Orchestrator:
     def _initialize_agents(self):
         """Initialize all Orchestra agents."""
         logger.info("Initializing Orchestra agents...")
-        configs = get_agent_configs()
+        configs = self._agent_configs if self._agent_configs is not None else get_agent_configs()
         
         logger.debug("Creating Alex (Moderator)...")
         self.agents["alex"] = UnifiedAlexAgent(configs["alex"])
