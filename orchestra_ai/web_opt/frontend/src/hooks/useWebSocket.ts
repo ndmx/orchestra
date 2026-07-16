@@ -2,55 +2,138 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react'
 
+export interface AgentActivity {
+  speaking: boolean
+  signal: string
+  urgency: number
+  wantsFloor: boolean
+}
+
+export interface CastAgent {
+  agent_id: string
+  name: string
+  role: string
+  color: string
+  provider?: string
+  model?: string
+}
+
+const DEFAULT_ACTIVITY: AgentActivity = {
+  speaking: false,
+  signal: 'none',
+  urgency: 0,
+  wantsFloor: false,
+}
+
 interface WebSocketOptions {
   onMessage: (data: any) => void
   onError?: (error: Event) => void
   onConnect?: () => void
   onDisconnect?: () => void
+  /** Scenario name: podcast_panel | blind_panel | chat_1on1 */
+  scenario?: string
 }
 
 export function useWebSocket(options: WebSocketOptions) {
   const [isConnected, setIsConnected] = useState(false)
   const [isProcessing, setIsProcessing] = useState(false)
+  const [agentActivity, setAgentActivity] = useState<Record<string, AgentActivity>>({})
+  const [cast, setCast] = useState<CastAgent[]>([])
+  const [blind, setBlind] = useState(false)
+  const [reveal, setReveal] = useState<CastAgent[] | null>(null)
+  const [currentPhase, setCurrentPhase] = useState<string | null>(null)
+  const [sessionId, setSessionId] = useState<string | null>(null)
+  const [scenario, setScenario] = useState<string | null>(null)
+
   const wsRef = useRef<WebSocket | null>(null)
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null)
   const isConnectingRef = useRef(false)
   const optionsRef = useRef(options)
-  
-  // Keep options ref updated
-  optionsRef.current = options
+  const scenarioRef = useRef(options.scenario || 'podcast_panel')
+  const sessionIdRef = useRef<string | null>(null)
+  // When true, close is intentional (scenario change / unmount) — skip auto-reconnect
+  const intentionalCloseRef = useRef(false)
 
-  const connect = useCallback(() => {
-    // Prevent multiple simultaneous connection attempts
-    if (isConnectingRef.current || wsRef.current?.readyState === WebSocket.OPEN) {
+  optionsRef.current = options
+  scenarioRef.current = options.scenario || 'podcast_panel'
+
+  const resetActivity = useCallback(() => {
+    setAgentActivity({})
+  }, [])
+
+  const updateAgentActivity = useCallback(
+    (agentId: string, patch: Partial<AgentActivity>) => {
+      setAgentActivity((prev) => ({
+        ...prev,
+        [agentId]: {
+          ...(prev[agentId] || DEFAULT_ACTIVITY),
+          ...patch,
+        },
+      }))
+    },
+    []
+  )
+
+  const connect = useCallback((opts?: { force?: boolean; clearSession?: boolean }) => {
+    if (!opts?.force && (isConnectingRef.current || wsRef.current?.readyState === WebSocket.OPEN)) {
       return
     }
-    
+
+    // Tear down existing socket if forcing a reconnect
+    if (opts?.force && wsRef.current) {
+      intentionalCloseRef.current = true
+      try {
+        wsRef.current.close(1000, 'Reconnecting')
+      } catch {
+        /* ignore */
+      }
+      wsRef.current = null
+    }
+
+    if (opts?.clearSession) {
+      sessionIdRef.current = null
+      setSessionId(null)
+    }
+
     isConnectingRef.current = true
-    const wsUrl = `${process.env.NEXT_PUBLIC_WS_URL}/ws/chat`
-    
+    intentionalCloseRef.current = false
+
+    const params = new URLSearchParams()
+    params.set('scenario', scenarioRef.current)
+    if (sessionIdRef.current) {
+      params.set('session_id', sessionIdRef.current)
+    }
+
+    const wsUrl = `${process.env.NEXT_PUBLIC_WS_URL}/ws/chat?${params.toString()}`
+
     console.log('Connecting to WebSocket:', wsUrl)
-    
+
     try {
       const ws = new WebSocket(wsUrl)
-      
+
       ws.onopen = () => {
         console.log('WebSocket connected')
         isConnectingRef.current = false
         setIsConnected(true)
         optionsRef.current.onConnect?.()
       }
-      
+
       ws.onclose = (event) => {
         console.log('WebSocket disconnected:', event.code, event.reason)
         isConnectingRef.current = false
-        setIsConnected(false)
-        setIsProcessing(false)
-        wsRef.current = null
-        optionsRef.current.onDisconnect?.()
-        
-        // Only reconnect if it wasn't a clean close
-        if (event.code !== 1000) {
+        // Only clear ref if this socket is still current (avoid race on force-reconnect)
+        if (wsRef.current === ws) {
+          wsRef.current = null
+          setIsConnected(false)
+          setIsProcessing(false)
+          optionsRef.current.onDisconnect?.()
+        }
+
+        const wasIntentional = intentionalCloseRef.current
+        intentionalCloseRef.current = false
+
+        // Only auto-reconnect on unexpected closes
+        if (!wasIntentional && event.code !== 1000) {
           if (reconnectTimeoutRef.current) {
             clearTimeout(reconnectTimeoutRef.current)
           }
@@ -60,39 +143,87 @@ export function useWebSocket(options: WebSocketOptions) {
           }, 3000)
         }
       }
-      
+
       ws.onerror = (error) => {
         console.error('WebSocket error:', error)
         isConnectingRef.current = false
         optionsRef.current.onError?.(error)
       }
-      
+
       ws.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data)
           console.log('WebSocket message:', data.type)
-          
-          if (data.type === 'ack') {
+
+          if (data.type === 'session_created') {
+            if (data.session_id) {
+              sessionIdRef.current = data.session_id
+              setSessionId(data.session_id)
+            }
+            if (data.scenario) {
+              setScenario(data.scenario)
+            }
+          } else if (data.type === 'cast') {
+            setBlind(!!data.blind)
+            setCast(Array.isArray(data.agents) ? data.agents : [])
+            // Fresh cast — clear any previous reveal
+            setReveal(null)
+          } else if (data.type === 'reveal') {
+            setReveal(Array.isArray(data.agents) ? data.agents : [])
+            setBlind(false)
+            // Merge provider/model into cast for badges after reveal
+            if (Array.isArray(data.agents)) {
+              setCast(data.agents)
+            }
+          } else if (data.type === 'phase_changed') {
+            setCurrentPhase(data.phase ?? null)
+          } else if (data.type === 'ack') {
             setIsProcessing(true)
+          } else if (data.type === 'agent_start') {
+            if (data.agent_id) {
+              updateAgentActivity(data.agent_id, {
+                speaking: true,
+                signal: 'none',
+                urgency: 0,
+                wantsFloor: false,
+              })
+            }
+          } else if (data.type === 'agent_metadata') {
+            if (data.agent_id) {
+              updateAgentActivity(data.agent_id, {
+                signal: data.signal ?? 'none',
+                urgency: typeof data.urgency === 'number' ? data.urgency : 0,
+                wantsFloor: !!data.wants_floor,
+              })
+            }
+          } else if (data.type === 'agent_done' || data.type === 'agent_error') {
+            if (data.agent_id) {
+              updateAgentActivity(data.agent_id, {
+                speaking: false,
+                wantsFloor: false,
+              })
+            }
           } else if (data.type === 'done') {
             setIsProcessing(false)
+            resetActivity()
+            setCurrentPhase(null)
           } else if (data.type === 'error') {
             setIsProcessing(false)
             console.error('Server error:', data.message)
           }
-          
+
           optionsRef.current.onMessage(data)
         } catch (error) {
           console.error('Failed to parse message:', error)
         }
       }
-      
+
       wsRef.current = ws
     } catch (error) {
       console.error('Failed to create WebSocket:', error)
       isConnectingRef.current = false
     }
-  }, [])
+  }, [resetActivity, updateAgentActivity])
 
   const disconnect = useCallback(() => {
     console.log('Disconnecting WebSocket...')
@@ -100,6 +231,7 @@ export function useWebSocket(options: WebSocketOptions) {
       clearTimeout(reconnectTimeoutRef.current)
       reconnectTimeoutRef.current = null
     }
+    intentionalCloseRef.current = true
     if (wsRef.current) {
       wsRef.current.close(1000, 'Component unmounting')
       wsRef.current = null
@@ -116,22 +248,44 @@ export function useWebSocket(options: WebSocketOptions) {
     }
   }, [])
 
+  // Initial connect + reconnect when scenario changes
+  const requestedScenario = options.scenario || 'podcast_panel'
   useEffect(() => {
-    // Small delay to prevent strict mode double-connect issues
+    // Reset session-scoped state on scenario switch
+    setCast([])
+    setBlind(false)
+    setReveal(null)
+    setCurrentPhase(null)
+    setScenario(null)
+    resetActivity()
+    setIsProcessing(false)
+
     const timer = setTimeout(() => {
-      connect()
+      connect({ force: true, clearSession: true })
     }, 100)
-    
+
     return () => {
       clearTimeout(timer)
       disconnect()
     }
-  }, [connect, disconnect])
+  }, [requestedScenario, connect, disconnect, resetActivity])
+
+  const clearReveal = useCallback(() => {
+    setReveal(null)
+  }, [])
 
   return {
     isConnected,
     isProcessing,
     sendMessage,
-    reconnect: connect,
+    reconnect: () => connect({ force: true }),
+    agentActivity,
+    cast,
+    blind,
+    reveal,
+    clearReveal,
+    currentPhase,
+    sessionId,
+    scenario,
   }
 }

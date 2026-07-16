@@ -26,4 +26,4 @@ node_modules/
 .next/
 
 orchestra_ai/video_avatars/env.js
-video_generator/env.js
+video_generator/env.js*.tsbuildinfo

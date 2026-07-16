@@ -705,6 +705,13 @@ html, body {
   50% { opacity: 0.5; transform: scale(1.05); }
 }
 
+/* Reaction cam: raised-hand / wants-floor pulse */
+@keyframes wants-floor-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--agent-color, var(--theme-accent)) 45%, transparent); }
+  70% { box-shadow: 0 0 0 8px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+
 /* Message styles */
 .message-agent {
   background: var(--theme-card);

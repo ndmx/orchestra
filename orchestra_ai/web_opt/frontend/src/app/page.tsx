@@ -2,13 +2,14 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Send, RotateCcw, Sparkles, MessageCircle, Plus, Clock, Radio, Zap, Terminal, Mic, Copy, Check, ClipboardList, Settings } from 'lucide-react'
+import { Send, RotateCcw, Sparkles, MessageCircle, Plus, Clock, Radio, Zap, Terminal, Mic, Check, ClipboardList, Settings, X, Eye, EyeOff } from 'lucide-react'
 import AgentSidebar from '@/components/AgentSidebar'
 import ChatMessage from '@/components/ChatMessage'
 import TypingIndicator from '@/components/TypingIndicator'
 import ThemeSwitcher from '@/components/ThemeSwitcher'
 import SettingsModal from '@/components/SettingsModal'
 import { useWebSocket } from '@/hooks/useWebSocket'
+import type { CastAgent } from '@/hooks/useWebSocket'
 import { useTheme } from '@/contexts/ThemeContext'
 import { useApiKeys } from '@/contexts/ApiKeysContext'
 
@@ -32,6 +33,16 @@ interface ChatSummary {
   message_count: number
 }
 
+type ScenarioMode = 'podcast_panel' | 'blind_panel' | 'chat_1on1'
+
+const MODE_OPTIONS: { id: ScenarioMode; label: string }[] = [
+  { id: 'podcast_panel', label: 'Podcast' },
+  { id: 'blind_panel', label: 'Blind Panel' },
+  { id: 'chat_1on1', label: '1:1 Chat' },
+]
+
+const PHASES = ['arrival', 'exploration', 'heat', 'landing'] as const
+
 const AGENTS = [
   { id: 'alex', name: 'Alex', role: 'Moderator', color: 'var(--agent-alex)' },
   { id: 'pat', name: 'Pat', role: 'Strategist', color: 'var(--agent-pat)' },
@@ -49,6 +60,10 @@ export default function Home() {
   const [chats, setChats] = useState<ChatSummary[]>([])
   const [currentChatId, setCurrentChatId] = useState<string | null>(null)
   const [showSettings, setShowSettings] = useState(false)
+  const [scenarioMode, setScenarioMode] = useState<ScenarioMode>('podcast_panel')
+  const [showReveal, setShowReveal] = useState(false)
+  /** Stays true after first reveal until mode changes (so badges stay unmasked after modal dismiss) */
+  const [modelsRevealed, setModelsRevealed] = useState(false)
   const messagesEndRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => { fetchChats() }, [])
@@ -120,6 +135,9 @@ export default function Home() {
         agentRole: data.agent_role, content: data.content, thinking: data.thinking || '', signal: data.signal, timestamp: data.timestamp,
       }])
       setTimeout(() => setActiveAgent(null), 500)
+    } else if (data.type === 'reveal') {
+      setModelsRevealed(true)
+      setShowReveal(true)
     } else if (data.type === 'done') {
       setActiveAgent(null); fetchChats()
     } else if (data.type === 'error') {
@@ -127,9 +145,33 @@ export default function Home() {
     }
   }, [])
   
-  const { sendMessage, isConnected, isProcessing } = useWebSocket({ onMessage: handleWebSocketMessage })
+  const {
+    sendMessage,
+    isConnected,
+    isProcessing,
+    agentActivity,
+    cast,
+    reveal,
+    clearReveal,
+    currentPhase,
+  } = useWebSocket({ onMessage: handleWebSocketMessage, scenario: scenarioMode })
 
   useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages])
+
+  const handleModeChange = (mode: ScenarioMode) => {
+    if (mode === scenarioMode) return
+    setMessages([])
+    setCurrentChatId(null)
+    setActiveAgent(null)
+    setShowReveal(false)
+    setModelsRevealed(false)
+    setScenarioMode(mode)
+  }
+
+  const handleDismissReveal = () => {
+    setShowReveal(false)
+    clearReveal()
+  }
 
   const handleSend = () => {
     if (!input.trim() || isProcessing) return
@@ -141,7 +183,7 @@ export default function Home() {
   const handleReset = async () => {
     try {
       await fetch(`${process.env.NEXT_PUBLIC_API_URL}/reset`, { method: 'POST' })
-      setMessages([]); setCurrentChatId(null); await fetchChats()
+      setMessages([]); setCurrentChatId(null); setShowReveal(false); await fetchChats()
     } catch (error) { console.error('Reset failed:', error) }
   }
 
@@ -185,10 +227,19 @@ export default function Home() {
 
   const { title, subtitle, icon: HeaderIcon } = headerConfig[theme] || headerConfig['mission-control']
   const sidebarTitle = sidebarLabels[theme] || 'Chats'
+  const showPhaseIndicator = scenarioMode !== 'chat_1on1'
+  // Hide provider badges + banner until reveal (stays unmasked after modal dismiss)
+  const showBlindBadges = scenarioMode === 'blind_panel' && !modelsRevealed
 
   return (
     <div className="flex h-screen bg-[var(--theme-bg)]">
-      <AgentSidebar agents={AGENTS} activeAgent={activeAgent} />
+      <AgentSidebar
+        agents={AGENTS}
+        activeAgent={activeAgent}
+        agentActivity={agentActivity}
+        blind={showBlindBadges}
+        cast={cast}
+      />
       
       <div className="flex-1 flex flex-col relative z-10">
         {/* Header */}
@@ -226,6 +277,12 @@ export default function Home() {
             </div>
             
             <div className="flex items-center gap-3">
+              <ModeSelector
+                mode={scenarioMode}
+                onChange={handleModeChange}
+                disabled={isProcessing}
+                theme={theme}
+              />
               <ConnectionStatus isConnected={isConnected} theme={theme} />
               {messages.length > 0 && (
                 <button
@@ -253,6 +310,11 @@ export default function Home() {
             </div>
           </div>
           
+          {/* Phase indicator (hidden in 1:1) */}
+          {showPhaseIndicator && (
+            <PhaseIndicator currentPhase={currentPhase} theme={theme} />
+          )}
+
           {/* Status bar */}
           {(theme === 'mission-control' || theme === 'cyberpunk') && (
             <div className="px-5 py-2 border-t border-[var(--theme-border)] flex items-center gap-6 text-[10px] font-mono">
@@ -271,10 +333,27 @@ export default function Home() {
             </div>
           )}
         </header>
+
+        {/* Blind mode banner */}
+        {showBlindBadges && (
+          <div className="mx-4 mt-2">
+            <div
+              className="flex items-center gap-2 px-3 py-1.5 text-[11px] font-mono rounded-sm"
+              style={{
+                background: 'color-mix(in srgb, var(--theme-warning) 12%, var(--theme-panel))',
+                border: '1px solid color-mix(in srgb, var(--theme-warning) 35%, var(--theme-border))',
+                color: 'var(--theme-warning)',
+              }}
+            >
+              <EyeOff className="w-3.5 h-3.5 flex-shrink-0" />
+              <span>Blind Panel — models hidden</span>
+            </div>
+          </div>
+        )}
         
         {/* Messages */}
         <div className="flex-1 overflow-y-auto px-4 py-6 space-y-4">
-          {messages.length === 0 && <EmptyState theme={theme} />}
+          {messages.length === 0 && <EmptyState theme={theme} mode={scenarioMode} />}
           <AnimatePresence>
             {messages.map((message) => <ChatMessage key={message.id} message={message} agents={AGENTS} />)}
           </AnimatePresence>
@@ -360,6 +439,13 @@ export default function Home() {
       <ThemeSwitcher />
       <SettingsModal isOpen={showSettings} onClose={() => setShowSettings(false)} />
 
+      {/* The Reveal modal */}
+      <AnimatePresence>
+        {showReveal && reveal && reveal.length > 0 && (
+          <RevealModal agents={reveal} onDismiss={handleDismissReveal} theme={theme} />
+        )}
+      </AnimatePresence>
+
       {/* Warning if no API keys */}
       {!hasRequiredKeys() && (
         <motion.div
@@ -392,6 +478,212 @@ export default function Home() {
   )
 }
 
+function ModeSelector({
+  mode,
+  onChange,
+  disabled,
+  theme,
+}: {
+  mode: ScenarioMode
+  onChange: (m: ScenarioMode) => void
+  disabled?: boolean
+  theme: string
+}) {
+  return (
+    <div
+      className="flex items-center p-0.5 rounded-full bg-[var(--theme-card)] border border-[var(--theme-border)]"
+      role="group"
+      aria-label="Discussion mode"
+    >
+      {MODE_OPTIONS.map((opt) => {
+        const active = mode === opt.id
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            disabled={disabled}
+            onClick={() => onChange(opt.id)}
+            className="px-2.5 py-1 text-[10px] font-medium transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
+            style={{
+              borderRadius: theme === 'cyberpunk' ? 0 : 9999,
+              background: active ? 'var(--theme-accent)' : 'transparent',
+              color: active ? 'var(--theme-bg)' : 'var(--theme-text-dim)',
+              letterSpacing: theme === 'mission-control' || theme === 'cyberpunk' ? '0.06em' : 'normal',
+              textTransform: theme === 'mission-control' || theme === 'cyberpunk' ? 'uppercase' : 'none',
+              fontFamily: theme === 'mission-control' || theme === 'cyberpunk' ? 'var(--font-mono)' : 'inherit',
+            }}
+            title={opt.label}
+          >
+            {opt.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+function PhaseIndicator({ currentPhase, theme }: { currentPhase: string | null; theme: string }) {
+  return (
+    <div className="px-5 py-2 border-t border-[var(--theme-border)] flex items-center gap-1.5 sm:gap-2">
+      <span className="text-[9px] font-mono text-[var(--theme-text-dim)] mr-1 tracking-wider uppercase hidden sm:inline">
+        Phase
+      </span>
+      {PHASES.map((phase, i) => {
+        const active = currentPhase === phase
+        const past =
+          currentPhase != null &&
+          PHASES.indexOf(currentPhase as (typeof PHASES)[number]) > i
+        return (
+          <div key={phase} className="flex items-center gap-1.5 sm:gap-2 flex-1 min-w-0">
+            {i > 0 && (
+              <div
+                className="h-px flex-1 min-w-[6px] transition-colors duration-300"
+                style={{
+                  background: past || active ? 'var(--theme-accent)' : 'var(--theme-border)',
+                  opacity: past || active ? 0.7 : 0.4,
+                }}
+              />
+            )}
+            <div
+              className="flex items-center gap-1.5 transition-all duration-300"
+              style={{ opacity: active ? 1 : past ? 0.75 : 0.4 }}
+            >
+              <span
+                className="w-1.5 h-1.5 rounded-full flex-shrink-0 transition-all duration-300"
+                style={{
+                  backgroundColor: active || past ? 'var(--theme-accent)' : 'var(--theme-border)',
+                  boxShadow: active ? '0 0 8px var(--theme-accent)' : undefined,
+                  transform: active ? 'scale(1.35)' : 'scale(1)',
+                }}
+              />
+              <span
+                className="text-[9px] sm:text-[10px] font-mono tracking-wide capitalize truncate"
+                style={{
+                  color: active ? 'var(--theme-accent)' : 'var(--theme-text-dim)',
+                  fontWeight: active ? 600 : 400,
+                  textTransform: theme === 'mission-control' || theme === 'cyberpunk' ? 'uppercase' : 'capitalize',
+                }}
+              >
+                {phase}
+              </span>
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function RevealModal({
+  agents,
+  onDismiss,
+  theme,
+}: {
+  agents: CastAgent[]
+  onDismiss: () => void
+  theme: string
+}) {
+  // Fallback colors by agent_id when cast color is a hex that works fine
+  const colorFor = (a: CastAgent) =>
+    a.color ||
+    AGENTS.find((x) => x.id === a.agent_id)?.color ||
+    'var(--theme-accent)'
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      style={{ background: 'rgba(0,0,0,0.55)', backdropFilter: 'blur(6px)' }}
+      onClick={onDismiss}
+    >
+      <motion.div
+        initial={{ opacity: 0, scale: 0.92, y: 16 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.95, y: 8 }}
+        transition={{ type: 'spring', stiffness: 320, damping: 26 }}
+        className={`theme-panel max-w-md w-full p-6 shadow-2xl relative ${theme === 'mission-control' ? 'mc-panel' : ''}`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {theme === 'mission-control' && (
+          <>
+            <div className="hex-corner hex-corner-tl" />
+            <div className="hex-corner hex-corner-tr" />
+            <div className="hex-corner hex-corner-bl" />
+            <div className="hex-corner hex-corner-br" />
+          </>
+        )}
+        {theme === 'cyberpunk' && <div className="corner-accent" />}
+
+        <button
+          type="button"
+          onClick={onDismiss}
+          className="absolute top-3 right-3 btn-secondary p-1.5"
+          title="Dismiss"
+        >
+          <X className="w-4 h-4 text-[var(--theme-text-dim)]" />
+        </button>
+
+        <div className="flex items-center gap-2 mb-1">
+          <Eye className="w-5 h-5 text-[var(--theme-accent)]" />
+          <h2
+            className="font-display text-lg font-bold text-[var(--theme-accent)]"
+            style={{
+              textTransform: theme === 'mission-control' || theme === 'cyberpunk' ? 'uppercase' : 'none',
+              letterSpacing: theme === 'mission-control' || theme === 'cyberpunk' ? '0.12em' : 'normal',
+            }}
+          >
+            The Reveal
+          </h2>
+        </div>
+        <p className="text-xs text-[var(--theme-text-dim)] mb-5 font-mono">
+          Model identities uncovered
+        </p>
+
+        <ul className="space-y-3">
+          {agents.map((agent, i) => {
+            const color = colorFor(agent)
+            return (
+              <motion.li
+                key={agent.agent_id}
+                initial={{ opacity: 0, x: -12 }}
+                animate={{ opacity: 1, x: 0 }}
+                transition={{ delay: 0.12 + i * 0.1 }}
+                className="flex items-baseline gap-2 flex-wrap text-sm"
+              >
+                <span className="font-display font-semibold" style={{ color }}>
+                  {agent.name}
+                </span>
+                <span className="text-[var(--theme-text-dim)]">was</span>
+                <span className="font-medium text-[var(--theme-text)]">
+                  {agent.provider || 'Unknown'}
+                </span>
+                {agent.model && (
+                  <>
+                    <span className="text-[var(--theme-text-dim)]">—</span>
+                    <span className="font-mono text-xs text-[var(--theme-text-dim)]">
+                      {agent.model}
+                    </span>
+                  </>
+                )}
+              </motion.li>
+            )
+          })}
+        </ul>
+
+        <button
+          type="button"
+          onClick={onDismiss}
+          className="btn-primary w-full mt-6 py-2.5 text-sm"
+        >
+          Continue
+        </button>
+      </motion.div>
+    </motion.div>
+  )
+}
+
 function ConnectionStatus({ isConnected, theme }: { isConnected: boolean; theme: string }) {
   if (theme === 'cyberpunk') {
     return (
@@ -409,14 +701,30 @@ function ConnectionStatus({ isConnected, theme }: { isConnected: boolean; theme:
   )
 }
 
-function EmptyState({ theme }: { theme: string }) {
+function EmptyState({ theme, mode }: { theme: string; mode: ScenarioMode }) {
   const configs: Record<string, { icon: typeof Terminal; title: string; subtitle: string }> = {
     'mission-control': { icon: Radio, title: 'AWAITING INPUT', subtitle: 'Initialize multi-agent discussion. Enter query to activate crew.' },
     'podcast-studio': { icon: Mic, title: 'Welcome to the Show', subtitle: 'Start a discussion and watch our panel debate your topic together.' },
     'cyberpunk': { icon: Terminal, title: 'AWAITING INPUT', subtitle: 'Initialize neural network conversation. Enter query to activate agent swarm.' },
     'glass-morphism': { icon: Sparkles, title: 'Start a Conversation', subtitle: 'Ask anything and our panel of AI experts will share their perspectives.' },
   }
-  const { icon: Icon, title, subtitle } = configs[theme] || configs['glass-morphism']
+
+  const modeOverrides: Partial<Record<ScenarioMode, { title: string; subtitle: string }>> = {
+    blind_panel: {
+      title: theme === 'mission-control' || theme === 'cyberpunk' ? 'BLIND PANEL' : 'Blind Panel',
+      subtitle: 'Models are hidden. Debate the topic — identities reveal after the first round.',
+    },
+    chat_1on1: {
+      title: theme === 'mission-control' || theme === 'cyberpunk' ? 'DIRECT LINK' : '1:1 Chat',
+      subtitle: 'A focused one-on-one conversation with a single agent.',
+    },
+  }
+
+  const base = configs[theme] || configs['glass-morphism']
+  const override = modeOverrides[mode]
+  const Icon = base.icon
+  const title = override?.title || base.title
+  const subtitle = override?.subtitle || base.subtitle
   
   return (
     <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="text-center py-20">
