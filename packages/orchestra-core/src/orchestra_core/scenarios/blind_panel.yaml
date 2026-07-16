@@ -1,0 +1,44 @@
+# Blind Panel: the same show, but WHO is WHICH model stays hidden until the reveal.
+# You fall for Elena's rigor or roll your eyes at Rico — then learn which company's
+# model each one was. A blind taste test of frontier AI, honest because the backends
+# really are different providers.
+name: blind_panel
+description: The panel show with model provenance hidden until the landing reveal
+cast: [alex, pat, elena, rico, leo]
+moderator: alex
+routing: llm
+blind: true
+
+steps:
+  - phase: arrival
+    speaker: alex
+    said_by: guest
+    prompt: "{user_input}"
+
+  - phase: exploration
+    speaker: "@routed"
+    candidates: [pat, elena, rico]
+    said_by: moderator
+    prompt: "Alex: {previous_content}"
+
+  - phase: heat
+    speaker: "@others"
+    exclude: [alex, leo]
+    max: 2
+    parallel: true
+    said_by: previous
+    prompt: "Conversation continues."
+
+  - phase: heat
+    speaker: leo
+    background: true
+    timeout: 5
+    said_by: guest
+    prompt: "{user_input}"
+    context_override: "Search for relevant facts, statistics, or sources about this topic."
+
+  - phase: landing
+    speaker: "@closer"
+    closer_priority: [pat, elena]
+    said_by: moderator
+    prompt: "Landing time."

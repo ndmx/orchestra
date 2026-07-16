@@ -37,10 +37,13 @@ from orchestra_core.protocol import (
     AgentErrorEvent,
     AgentMetadataEvent,
     AgentStartEvent,
+    CastEvent,
+    CastMember,
     ContentChunkEvent,
     DoneEvent,
     ErrorEvent,
     PhaseChangedEvent,
+    RevealEvent,
     SessionCreatedEvent,
 )
 from orchestra_core.session import ActionManager, SessionStore
@@ -104,6 +107,29 @@ KEY_ENV_NAMES = {
     "xai": "XAI_API_KEY",
     "heygen": "HEYGEN_API_KEY",
 }
+
+
+PROVIDER_LABELS = {
+    "xai": "xAI", "openai": "OpenAI", "anthropic": "Anthropic", "google": "Google",
+}
+
+
+def _cast_members(session, include_provenance: bool) -> list[CastMember]:
+    members = []
+    for agent_id, agent in session.orchestrator.agents.items():
+        member = CastMember(
+            agent_id=agent_id,
+            name=agent.name,
+            role=agent.role,
+            color=agent.color,
+        )
+        if include_provenance:
+            member.provider = PROVIDER_LABELS.get(
+                agent.config.model.provider, agent.config.model.provider
+            )
+            member.model = agent.config.model.model_name
+        members.append(member)
+    return members
 
 
 @asynccontextmanager
@@ -221,8 +247,15 @@ async def websocket_chat(websocket: WebSocket):
         scenario=websocket.query_params.get("scenario", "podcast_panel"),
     )
     sid = session.id
-    await websocket.send_json(SessionCreatedEvent(session_id=sid).to_wire())
-    logger.info(f"WebSocket connected to session {sid}")
+    await websocket.send_json(SessionCreatedEvent(
+        session_id=sid, scenario=session.scenario,
+    ).to_wire())
+    blind = session.orchestrator.scenario.blind
+    await websocket.send_json(CastEvent(
+        blind=blind,
+        agents=_cast_members(session, include_provenance=not blind),
+    ).to_wire())
+    logger.info(f"WebSocket connected to session {sid} (blind={blind})")
 
     # Accumulate streamed content PER AGENT: the heat phase interleaves multiple
     # agents' chunks, so a single "current agent" buffer garbles the transcript.
@@ -310,6 +343,12 @@ async def websocket_chat(websocket: WebSocket):
 
                     elif etype == "all_done":
                         session.action.save_current_chat()
+                        # Blind Panel: reveal provenance after the first landing
+                        if session.orchestrator.scenario.blind and not session.revealed:
+                            session.revealed = True
+                            await websocket.send_json(RevealEvent(
+                                agents=_cast_members(session, include_provenance=True),
+                            ).to_wire())
                         await websocket.send_json(DoneEvent().to_wire())
 
             except Exception as e:

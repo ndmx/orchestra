@@ -45,6 +45,7 @@ class Scenario:
     moderator: Optional[str]
     routing: str                        # "llm" | "keyword"
     steps: list[Step]
+    blind: bool = False                 # hide model provenance until the reveal
 
     @classmethod
     def from_dict(cls, data: dict) -> "Scenario":
@@ -75,6 +76,7 @@ class Scenario:
             moderator=data.get("moderator"),
             routing=data.get("routing", "keyword"),
             steps=steps,
+            blind=data.get("blind", False),
         )
 
     @classmethod

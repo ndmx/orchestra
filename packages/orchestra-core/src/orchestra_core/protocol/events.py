@@ -28,6 +28,42 @@ class _Event(BaseModel):
 class SessionCreatedEvent(_Event):
     type: Literal["session_created"] = "session_created"
     session_id: str
+    scenario: str = "podcast_panel"
+
+
+class CastMember(BaseModel):
+    agent_id: str
+    name: str
+    role: str = ""
+    color: str = ""
+    provider: Optional[str] = None      # omitted in blind scenarios
+    model: Optional[str] = None         # omitted in blind scenarios
+
+    def to_wire(self) -> dict:
+        return self.model_dump(exclude_none=True)
+
+
+class CastEvent(_Event):
+    """The session's cast, sent right after session_created."""
+    type: Literal["cast"] = "cast"
+    blind: bool = False
+    agents: list[CastMember] = []
+
+    def to_wire(self) -> dict:
+        wire = self.model_dump(exclude_none=True, exclude={"agents"})
+        wire["agents"] = [a.to_wire() for a in self.agents]
+        return wire
+
+
+class RevealEvent(_Event):
+    """Blind Panel's landing reveal: which company powered which persona."""
+    type: Literal["reveal"] = "reveal"
+    agents: list[CastMember] = []
+
+    def to_wire(self) -> dict:
+        wire = self.model_dump(exclude_none=True, exclude={"agents"})
+        wire["agents"] = [a.to_wire() for a in self.agents]
+        return wire
 
 
 class AckEvent(_Event):
@@ -87,6 +123,8 @@ class ErrorEvent(_Event):
 Event = Annotated[
     Union[
         SessionCreatedEvent,
+        CastEvent,
+        RevealEvent,
         AckEvent,
         AgentStartEvent,
         AgentMetadataEvent,

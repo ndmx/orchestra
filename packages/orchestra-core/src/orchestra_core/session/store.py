@@ -33,6 +33,7 @@ class Session:
         self.keystore = keystore
         self.scenario = scenario
         self.created_at = datetime.now().isoformat()
+        self.revealed = False   # Blind Panel: provenance reveal sent yet?
         self._orchestrator: Optional[Orchestrator] = None
 
     @property

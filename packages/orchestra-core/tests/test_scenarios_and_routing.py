@@ -183,3 +183,25 @@ def test_lone_high_surrogate_degrades_safely():
             out += text
     assert "�" in out and "\ud83d" not in out
     out.encode("utf-8")  # must not raise
+
+
+# --- experiences: Blind Panel ---
+
+def test_blind_panel_scenario_loads():
+    scenario = load_scenario("blind_panel")
+    assert scenario.blind is True
+    assert scenario.cast == ["alex", "pat", "elena", "rico", "leo"]
+    assert load_scenario("podcast_panel").blind is False
+
+
+def test_cast_and_reveal_events():
+    from orchestra_core.protocol import parse_event
+    cast = parse_event({"type": "cast", "blind": True,
+                        "agents": [{"agent_id": "elena", "name": "Elena"}]})
+    assert cast.blind and cast.agents[0].provider is None
+    assert "provider" not in cast.to_wire()["agents"][0]  # hidden means absent
+
+    reveal = parse_event({"type": "reveal", "agents": [
+        {"agent_id": "elena", "name": "Elena", "provider": "Anthropic",
+         "model": "claude-opus-4-8"}]})
+    assert reveal.agents[0].provider == "Anthropic"
