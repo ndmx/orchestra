@@ -23,16 +23,14 @@ class AnthropicProvider(BaseProvider):
         messages: list[dict],
         temperature: Optional[float] = None,
     ) -> str:
-        temp = temperature if temperature is not None else self.config.temperature
-        
+        # Opus 4.7+ rejects sampling params (temperature/top_p/top_k) with a 400
         logger.debug(f"Anthropic API call: model={self.config.model_name}")
-        
+
         try:
             response = await self.client.messages.create(
                 model=self.config.model_name,
                 system=system_prompt,
                 messages=messages,
-                temperature=temp,
                 max_tokens=self.config.max_tokens,
             )
             
@@ -50,16 +48,13 @@ class AnthropicProvider(BaseProvider):
         temperature: Optional[float] = None,
     ) -> AsyncIterator[str]:
         """Stream response tokens from Anthropic."""
-        temp = temperature if temperature is not None else self.config.temperature
-        
         logger.debug(f"Anthropic streaming call: model={self.config.model_name}")
-        
+
         try:
             async with self.client.messages.stream(
                 model=self.config.model_name,
                 system=system_prompt,
                 messages=messages,
-                temperature=temp,
                 max_tokens=self.config.max_tokens,
             ) as stream:
                 async for text in stream.text_stream:

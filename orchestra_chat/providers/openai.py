@@ -34,7 +34,6 @@ class OpenAIProvider(BaseProvider):
             response = await self.client.chat.completions.create(
                 model=self.config.model_name,
                 messages=full_messages,
-                temperature=temp,
                 max_completion_tokens=self.config.max_tokens,
             )
             

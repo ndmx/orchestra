@@ -32,7 +32,6 @@ class AnthropicProvider(BaseProvider):
                 model=self.config.model_name,
                 system=system_prompt,
                 messages=messages,
-                temperature=temp,
                 max_tokens=self.config.max_tokens,
             )
             

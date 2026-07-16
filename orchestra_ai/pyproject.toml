@@ -1,0 +1,28 @@
+[project]
+name = "orchestra-ai"
+version = "0.1.0"
+description = "Multi-provider AI orchestration (shared core used by python_opt desktop UI and web_opt backend)"
+requires-python = ">=3.10"
+dependencies = [
+    # shared/ core: providers + config
+    "openai>=1.12.0",
+    "anthropic>=0.40.0",
+    "google-genai>=1.0.0",
+    "python-dotenv>=1.0.0",
+]
+
+[project.optional-dependencies]
+desktop = ["PyQt6>=6.0.0"]
+web = [
+    "fastapi>=0.109.0",
+    "uvicorn[standard]>=0.27.0",
+    "websockets>=12.0",
+    "pydantic>=2.5.0",
+    "httpx>=0.26.0",
+    "python-multipart>=0.0.9",
+]
+
+[tool.uv]
+# Environment-only project: `uv sync` installs deps without building/installing
+# this directory as a package.
+package = false

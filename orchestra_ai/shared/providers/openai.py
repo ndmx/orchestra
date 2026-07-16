@@ -23,18 +23,16 @@ class OpenAIProvider(BaseProvider):
         messages: list[dict],
         temperature: Optional[float] = None,
     ) -> str:
-        temp = temperature if temperature is not None else self.config.temperature
-        
+        # GPT-5.x reasoning models reject non-default temperature — omit it
         full_messages = [{"role": "system", "content": system_prompt}] + messages
-        
+
         logger.debug(f"OpenAI API call: model={self.config.model_name}")
-        
+
         try:
             # Newer models use max_completion_tokens
             response = await self.client.chat.completions.create(
                 model=self.config.model_name,
                 messages=full_messages,
-                temperature=temp,
                 max_completion_tokens=self.config.max_tokens,
             )
             
@@ -52,16 +50,14 @@ class OpenAIProvider(BaseProvider):
         temperature: Optional[float] = None,
     ) -> AsyncIterator[str]:
         """Stream response tokens from OpenAI."""
-        temp = temperature if temperature is not None else self.config.temperature
         full_messages = [{"role": "system", "content": system_prompt}] + messages
-        
+
         logger.debug(f"OpenAI streaming call: model={self.config.model_name}")
-        
+
         try:
             stream = await self.client.chat.completions.create(
                 model=self.config.model_name,
                 messages=full_messages,
-                temperature=temp,
                 max_completion_tokens=self.config.max_tokens,
                 stream=True,
             )
