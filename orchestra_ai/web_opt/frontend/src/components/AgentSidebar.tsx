@@ -1,10 +1,12 @@
 'use client'
 
+import type { CSSProperties } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import Image from 'next/image'
 import { Zap, Radio, Mic, MicOff } from 'lucide-react'
 import { useTheme } from '@/contexts/ThemeContext'
 import type { AgentActivity, CastAgent } from '@/hooks/useWebSocket'
+import { resolveAgentAvatar, isRemoteAvatar } from '@/lib/agentAvatar'
 
 interface Agent {
   id: string
@@ -13,6 +15,7 @@ interface Agent {
   color: string
   provider?: string
   model?: string
+  avatar_url?: string | null
 }
 
 interface AgentSidebarProps {
@@ -49,18 +52,20 @@ export default function AgentSidebar({
 
   const { title, subtitle } = headerLabels[theme] || headerLabels['mission-control']
 
-  // Enrich agents with cast provider/model when available
+  // Enrich with cast provider/model; prefer parent-supplied name/avatar (GET /agents customizations)
   const castById = Object.fromEntries(cast.map((c) => [c.agent_id, c]))
   const enrichedAgents: Agent[] = agents.map((a) => {
     const c = castById[a.id]
     if (!c) return a
     return {
       ...a,
-      name: c.name || a.name,
-      role: c.role || a.role,
-      color: c.color || a.color,
+      name: a.name || c.name,
+      role: a.role || c.role,
+      color: a.color || c.color,
       provider: c.provider,
       model: c.model,
+      // Prefer parent avatar_url even when null (user reset); only fall back to cast when unset
+      avatar_url: a.avatar_url !== undefined ? a.avatar_url : (c.avatar_url ?? null),
     }
   })
 
@@ -254,13 +259,8 @@ function AgentCard({
   blind: boolean
   theme: string
 }) {
-  const agentImages: Record<string, string> = {
-    alex: '/agents/agent_alex.png',
-    pat: '/agents/agent_pat.png',
-    elena: '/agents/agent_elena.png',
-    rico: '/agents/agent_rico.png',
-    leo: '/agents/agent_leo.png',
-  }
+  const avatarSrc = resolveAgentAvatar(agent.id, agent.avatar_url)
+  const avatarRemote = isRemoteAvatar(avatarSrc)
 
   const wantsFloor = activity.wantsFloor && !isActive
   const listeningOpacity = isListening ? 0.55 : 1
@@ -269,6 +269,9 @@ function AgentCard({
     : wantsFloor
       ? `0 0 10px ${agent.color}25`
       : undefined
+
+  const avatarFilter = isActive ? 'none' : isListening ? 'grayscale(40%)' : 'grayscale(50%)'
+  const avatarOpacity = isActive ? 1 : isListening ? 0.65 : 0.7
 
   // Cyberpunk: hexagonal avatar
   if (theme === 'cyberpunk') {
@@ -302,15 +305,15 @@ function AgentCard({
               className="absolute inset-[3px] bg-[var(--theme-bg)]"
               style={{ clipPath: 'polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%)' }}
             >
-              <Image
-                src={agentImages[agent.id] || '/agents/agent_alex.png'}
+              <AgentAvatarImg
+                src={avatarSrc}
                 alt={agent.name}
-                fill
+                remote={avatarRemote}
                 className="object-cover object-top transition-all duration-300"
                 style={{
                   clipPath: 'polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%)',
-                  filter: isActive ? 'none' : isListening ? 'grayscale(40%)' : 'grayscale(50%)',
-                  opacity: isActive ? 1 : isListening ? 0.65 : 0.7
+                  filter: avatarFilter,
+                  opacity: avatarOpacity,
                 }}
               />
             </div>
@@ -384,10 +387,10 @@ function AgentCard({
             }}
           >
             <div className="w-16 h-16 rounded-full overflow-hidden bg-[var(--theme-bg)] relative">
-              <Image
-                src={agentImages[agent.id] || '/agents/agent_alex.png'}
+              <AgentAvatarImg
+                src={avatarSrc}
                 alt={agent.name}
-                fill
+                remote={avatarRemote}
                 className="object-cover object-top transition-all duration-300"
                 style={{
                   filter: isListening && !isActive ? 'grayscale(25%)' : 'none',
@@ -483,10 +486,10 @@ function AgentCard({
             boxShadow: isActive ? `0 0 15px ${agent.color}40` : wantsFloor ? `0 0 8px ${agent.color}30` : undefined,
           }}
         >
-          <Image
-            src={agentImages[agent.id] || '/agents/agent_alex.png'}
+          <AgentAvatarImg
+            src={avatarSrc}
             alt={agent.name}
-            fill
+            remote={avatarRemote}
             className="object-cover object-top transition-all duration-300"
             style={{
               filter: isListening && !isActive ? 'grayscale(20%)' : 'none',
@@ -554,6 +557,48 @@ function AgentCard({
         </div>
       )}
     </motion.div>
+  )
+}
+
+/** next/image for local builtins; plain img for remote API avatars (no domain config needed). */
+function AgentAvatarImg({
+  src,
+  alt,
+  remote,
+  className,
+  style,
+}: {
+  src: string
+  alt: string
+  remote: boolean
+  className?: string
+  style?: CSSProperties
+}) {
+  if (remote) {
+    return (
+      <img
+        src={src}
+        alt={alt}
+        className={className}
+        style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          objectFit: 'cover',
+          ...style,
+        }}
+      />
+    )
+  }
+  return (
+    <Image
+      src={src}
+      alt={alt}
+      fill
+      className={className}
+      style={style}
+    />
   )
 }
 

@@ -1,10 +1,12 @@
 'use client'
 
 import { useState } from 'react'
+import type { CSSProperties } from 'react'
 import { motion } from 'framer-motion'
 import Image from 'next/image'
 import { Sparkles, Terminal, Quote, Zap, Copy, Check } from 'lucide-react'
 import { useTheme } from '@/contexts/ThemeContext'
+import { resolveAgentAvatar, isRemoteAvatar } from '@/lib/agentAvatar'
 
 interface Message {
   id: string
@@ -24,6 +26,7 @@ interface Agent {
   name: string
   role: string
   color: string
+  avatar_url?: string | null
 }
 
 interface ChatMessageProps {
@@ -61,14 +64,9 @@ export default function ChatMessage({ message, agents }: ChatMessageProps) {
   const color = isUser ? 'var(--theme-accent)' : agent?.color || 'var(--theme-text-dim)'
   const hasThinking = !isUser && message.thinking && message.thinking.trim()
   const isStreaming = message.isStreaming
-  
-  const agentImages: Record<string, string> = {
-    alex: '/agents/agent_alex.png',
-    pat: '/agents/agent_pat.png',
-    elena: '/agents/agent_elena.png',
-    rico: '/agents/agent_rico.png',
-    leo: '/agents/agent_leo.png',
-  }
+  // Prefer event-carried display name; never re-derive by capitalizing agent_id
+  const displayName = message.agentName || agent?.name || 'Agent'
+  const avatarSrc = resolveAgentAvatar(message.agentId || '', agent?.avatar_url)
 
   return (
     <motion.div
@@ -83,24 +81,23 @@ export default function ChatMessage({ message, agents }: ChatMessageProps) {
         {isUser ? (
           <UserAvatar theme={theme} color={color} />
         ) : (
-          <AgentAvatar 
-            agentId={message.agentId || ''} 
-            agentName={message.agentName || ''} 
-            color={color} 
+          <AgentAvatar
+            agentName={displayName}
+            avatarSrc={avatarSrc}
+            color={color}
             isStreaming={isStreaming || false}
             theme={theme}
-            agentImages={agentImages}
           />
         )}
       </div>
       
       {/* Content */}
       <div className={`flex-1 max-w-[80%] ${isUser ? 'items-end' : ''}`}>
-        {/* Agent header */}
+        {/* Agent header — use event display name as-is */}
         {!isUser && (
           <AgentHeader 
-            name={message.agentName || ''} 
-            role={message.agentRole || ''} 
+            name={displayName}
+            role={message.agentRole || agent?.role || ''} 
             signal={message.signal}
             color={color}
             theme={theme}
@@ -118,7 +115,7 @@ export default function ChatMessage({ message, agents }: ChatMessageProps) {
             timestamp={message.timestamp}
             color={color}
             theme={theme}
-            agentName={message.agentName || 'Agent'}
+            agentName={displayName}
           />
         )}
       </div>
@@ -160,13 +157,43 @@ function UserAvatar({ theme, color }: { theme: string; color: string }) {
   )
 }
 
-function AgentAvatar({ agentId, agentName, color, isStreaming, theme, agentImages }: {
-  agentId: string
+function AvatarFill({
+  src,
+  alt,
+  className,
+  style,
+}: {
+  src: string
+  alt: string
+  className?: string
+  style?: CSSProperties
+}) {
+  if (isRemoteAvatar(src)) {
+    return (
+      <img
+        src={src}
+        alt={alt}
+        className={className}
+        style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          objectFit: 'cover',
+          ...style,
+        }}
+      />
+    )
+  }
+  return <Image src={src} alt={alt} fill className={className} style={style} />
+}
+
+function AgentAvatar({ agentName, avatarSrc, color, isStreaming, theme }: {
   agentName: string
+  avatarSrc: string
   color: string
   isStreaming: boolean
   theme: string
-  agentImages: Record<string, string>
 }) {
   if (theme === 'cyberpunk') {
     return (
@@ -182,10 +209,9 @@ function AgentAvatar({ agentId, agentName, color, isStreaming, theme, agentImage
             className="absolute inset-[2px] bg-[var(--theme-bg)]"
             style={{ clipPath: 'polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%)' }}
           >
-            <Image
-              src={agentImages[agentId] || '/agents/agent_alex.png'}
+            <AvatarFill
+              src={avatarSrc}
               alt={agentName}
-              fill
               className="object-cover object-top"
               style={{ clipPath: 'polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%)' }}
             />
@@ -214,10 +240,9 @@ function AgentAvatar({ agentId, agentName, color, isStreaming, theme, agentImage
             boxShadow: isStreaming ? `0 0 15px ${color}40` : undefined
           }}
         >
-          <Image
-            src={agentImages[agentId] || '/agents/agent_alex.png'}
+          <AvatarFill
+            src={avatarSrc}
             alt={agentName}
-            fill
             className="object-cover object-top"
           />
         </div>

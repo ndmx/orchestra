@@ -16,6 +16,8 @@ export interface CastAgent {
   color: string
   provider?: string
   model?: string
+  /** Relative URL on the API host when the user set a custom avatar */
+  avatar_url?: string | null
 }
 
 const DEFAULT_ACTIVITY: AgentActivity = {

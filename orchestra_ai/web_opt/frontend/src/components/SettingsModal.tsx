@@ -4,10 +4,11 @@ import { useState, useRef, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   X, Key, Upload, Download, Eye, EyeOff, Check, AlertCircle, FileText,
-  Server, Trash2, Plus,
+  Server, Trash2, Plus, Users, RotateCcw, Loader2, Wand2, Save,
 } from 'lucide-react'
 import { useApiKeys } from '@/contexts/ApiKeysContext'
 import { useTheme } from '@/contexts/ThemeContext'
+import { resolveAgentAvatar, isRemoteAvatar } from '@/lib/agentAvatar'
 
 export interface AgentInfo {
   id: string
@@ -16,6 +17,8 @@ export interface AgentInfo {
   color: string
   available: boolean
   custom_provider: boolean
+  /** Relative URL on the API host when set; null uses built-in avatar */
+  avatar_url?: string | null
 }
 
 export interface ProviderOverrideInfo {
@@ -52,6 +55,14 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
   const [providerSaving, setProviderSaving] = useState(false)
   const [providerError, setProviderError] = useState<string | null>(null)
   const [providerSuccess, setProviderSuccess] = useState<string | null>(null)
+
+  // Cast / persona customization
+  const [nameDrafts, setNameDrafts] = useState<Record<string, string>>({})
+  const [avatarPrompts, setAvatarPrompts] = useState<Record<string, string>>({})
+  const [personaBusy, setPersonaBusy] = useState<Record<string, string | null>>({})
+  const [personaErrors, setPersonaErrors] = useState<Record<string, string | null>>({})
+  const [personaSuccess, setPersonaSuccess] = useState<Record<string, string | null>>({})
+  const avatarFileRefs = useRef<Record<string, HTMLInputElement | null>>({})
 
   const providers = [
     {
@@ -97,6 +108,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
       if (!res.ok) return
       const data: AgentInfo[] = await res.json()
       setPersonas(data)
+      setNameDrafts(Object.fromEntries(data.map((a) => [a.id, a.name])))
       // Keep known override details; drop ones no longer custom; add stubs for new customs
       setOverrides((prev) => {
         const byId = Object.fromEntries(prev.map((o) => [o.agent_id, o]))
@@ -118,8 +130,154 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
       fetchAgents()
       setProviderError(null)
       setProviderSuccess(null)
+      setPersonaErrors({})
+      setPersonaSuccess({})
+      setAvatarPrompts({})
+      setPersonaBusy({})
     }
   }, [isOpen, apiKeys, fetchAgents])
+
+  const setBusy = (agentId: string, action: string | null) => {
+    setPersonaBusy((prev) => ({ ...prev, [agentId]: action }))
+  }
+
+  const setErr = (agentId: string, msg: string | null) => {
+    setPersonaErrors((prev) => ({ ...prev, [agentId]: msg }))
+  }
+
+  const setOk = (agentId: string, msg: string | null) => {
+    setPersonaSuccess((prev) => ({ ...prev, [agentId]: msg }))
+    if (msg) {
+      setTimeout(() => {
+        setPersonaSuccess((prev) => (prev[agentId] === msg ? { ...prev, [agentId]: null } : prev))
+      }, 2500)
+    }
+  }
+
+  const parseErrorDetail = async (res: Response): Promise<string> => {
+    try {
+      const body = await res.json()
+      if (typeof body?.detail === 'string') return body.detail
+      if (Array.isArray(body?.detail)) {
+        return body.detail.map((d: { msg?: string }) => d.msg || JSON.stringify(d)).join('; ')
+      }
+      if (body?.message) return String(body.message)
+      return JSON.stringify(body)
+    } catch {
+      return (await res.text().catch(() => '')) || `HTTP ${res.status}`
+    }
+  }
+
+  const afterPersonaChange = async (agentId: string, successMsg: string) => {
+    setOk(agentId, successMsg)
+    await fetchAgents()
+    onAgentsChanged?.()
+  }
+
+  const handleRenamePersona = async (agentId: string) => {
+    const draft = (nameDrafts[agentId] ?? '').trim()
+    // Empty save resets to default; non-empty: 1–24 alphanumeric (+ spaces)
+    if (draft) {
+      const compact = draft.replace(/ /g, '')
+      if (compact.length > 24 || !/^[a-zA-Z0-9]+$/.test(compact) || draft.length > 24) {
+        setErr(agentId, 'Names: 1-24 alphanumeric characters')
+        return
+      }
+    }
+    setBusy(agentId, 'rename')
+    setErr(agentId, null)
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/personas`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ agent_id: agentId, display_name: draft }),
+      })
+      if (!res.ok) throw new Error(await parseErrorDetail(res))
+      await afterPersonaChange(agentId, draft ? 'Name saved' : 'Name reset to default')
+    } catch (error) {
+      console.error('Failed to rename persona:', error)
+      setErr(agentId, error instanceof Error ? error.message : 'Failed to rename')
+    } finally {
+      setBusy(agentId, null)
+    }
+  }
+
+  const handleUploadAvatar = async (agentId: string, file: File) => {
+    const allowed = ['image/png', 'image/jpeg', 'image/webp']
+    if (!allowed.includes(file.type)) {
+      setErr(agentId, 'PNG, JPEG, or WebP only')
+      return
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setErr(agentId, 'Max 5MB')
+      return
+    }
+    setBusy(agentId, 'upload')
+    setErr(agentId, null)
+    try {
+      const form = new FormData()
+      form.append('file', file)
+      const res = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL}/personas/${agentId}/avatar`,
+        { method: 'POST', body: form },
+      )
+      if (!res.ok) throw new Error(await parseErrorDetail(res))
+      await afterPersonaChange(agentId, 'Avatar uploaded')
+    } catch (error) {
+      console.error('Failed to upload avatar:', error)
+      setErr(agentId, error instanceof Error ? error.message : 'Upload failed')
+    } finally {
+      setBusy(agentId, null)
+      const input = avatarFileRefs.current[agentId]
+      if (input) input.value = ''
+    }
+  }
+
+  const handleGenerateAvatar = async (agentId: string) => {
+    const prompt = (avatarPrompts[agentId] || '').trim()
+    if (!prompt) {
+      setErr(agentId, 'Enter a prompt to generate an avatar')
+      return
+    }
+    setBusy(agentId, 'generate')
+    setErr(agentId, null)
+    try {
+      const res = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL}/personas/${agentId}/avatar/generate`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt }),
+        },
+      )
+      if (!res.ok) throw new Error(await parseErrorDetail(res))
+      await afterPersonaChange(agentId, 'Avatar generated')
+    } catch (error) {
+      console.error('Failed to generate avatar:', error)
+      setErr(agentId, error instanceof Error ? error.message : 'Generation failed')
+    } finally {
+      setBusy(agentId, null)
+    }
+  }
+
+  const handleResetPersona = async (agentId: string) => {
+    if (!confirm(`Reset ${nameDrafts[agentId] || agentId} to default name and avatar?`)) return
+    setBusy(agentId, 'reset')
+    setErr(agentId, null)
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/personas/${agentId}`, {
+        method: 'DELETE',
+      })
+      if (!res.ok) throw new Error(await parseErrorDetail(res))
+      setAvatarPrompts((prev) => ({ ...prev, [agentId]: '' }))
+      await afterPersonaChange(agentId, 'Reset to defaults')
+    } catch (error) {
+      console.error('Failed to reset persona:', error)
+      setErr(agentId, error instanceof Error ? error.message : 'Reset failed')
+    } finally {
+      setBusy(agentId, null)
+    }
+  }
 
   const handleSave = () => {
     updateApiKeys(localKeys)
@@ -453,6 +611,220 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
                   </div>
                 </div>
               ))}
+            </div>
+
+            {/* Cast — persona names & avatars */}
+            <div className="space-y-4 pt-2 border-t border-[var(--theme-border)]">
+              <div className="flex items-start gap-2">
+                <Users className="w-4 h-4 text-[var(--theme-accent)] mt-0.5 flex-shrink-0" />
+                <div>
+                  <h3
+                    className="text-sm font-semibold text-[var(--theme-text)]"
+                    style={{
+                      textTransform:
+                        theme === 'mission-control' || theme === 'cyberpunk' ? 'uppercase' : 'none',
+                      letterSpacing:
+                        theme === 'mission-control' || theme === 'cyberpunk' ? '0.08em' : 'normal',
+                    }}
+                  >
+                    Cast
+                  </h3>
+                  <p className="text-[11px] text-[var(--theme-text-dim)] mt-1 leading-relaxed">
+                    Rename personas and change avatars. Empty name + save restores the default.
+                    Generation needs an xAI key and may take 10–20s.
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                {personas.map((persona) => {
+                  const busy = personaBusy[persona.id]
+                  const isBusy = !!busy
+                  const avatarSrc = resolveAgentAvatar(persona.id, persona.avatar_url)
+                  const remote = isRemoteAvatar(avatarSrc)
+                  return (
+                    <div key={persona.id} className="theme-card p-4 space-y-3">
+                      <div className="flex items-start gap-3">
+                        {/* Avatar preview */}
+                        <div
+                          className="w-14 h-14 rounded-full overflow-hidden border-2 flex-shrink-0 relative bg-[var(--theme-bg)]"
+                          style={{ borderColor: persona.color || 'var(--theme-border)' }}
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={avatarSrc}
+                            alt={persona.name}
+                            className="w-full h-full object-cover object-top"
+                            key={avatarSrc}
+                          />
+                          {busy === 'generate' && (
+                            <div className="absolute inset-0 bg-black/55 flex items-center justify-center">
+                              <Loader2 className="w-5 h-5 text-white animate-spin" />
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex-1 min-w-0 space-y-2">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="w-2 h-2 rounded-full flex-shrink-0"
+                              style={{ backgroundColor: persona.color }}
+                            />
+                            <span className="text-xs text-[var(--theme-text-dim)] font-mono uppercase tracking-wider">
+                              {persona.role}
+                            </span>
+                            {remote && (
+                              <span className="text-[8px] font-mono text-[var(--theme-accent)] uppercase">
+                                custom
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Rename */}
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              value={nameDrafts[persona.id] ?? persona.name}
+                              onChange={(e) =>
+                                setNameDrafts((prev) => ({
+                                  ...prev,
+                                  [persona.id]: e.target.value,
+                                }))
+                              }
+                              maxLength={24}
+                              placeholder="Display name"
+                              disabled={isBusy}
+                              className="theme-input flex-1 text-sm min-w-0"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleRenamePersona(persona.id)}
+                              disabled={isBusy}
+                              className="btn-secondary px-3 py-2 text-xs flex items-center gap-1.5 disabled:opacity-50 flex-shrink-0"
+                              title="Save name (empty resets to default)"
+                            >
+                              {busy === 'rename' ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Save className="w-3.5 h-3.5" />
+                              )}
+                              Save
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Avatar actions */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {/* Upload */}
+                        <div className="space-y-1.5">
+                          <label className="text-[10px] font-mono uppercase tracking-wider text-[var(--theme-text-dim)]">
+                            Upload
+                          </label>
+                          <input
+                            ref={(el) => {
+                              avatarFileRefs.current[persona.id] = el
+                            }}
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0]
+                              if (file) handleUploadAvatar(persona.id, file)
+                            }}
+                          />
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => avatarFileRefs.current[persona.id]?.click()}
+                            className="btn-secondary w-full py-2 text-xs flex items-center justify-center gap-1.5 disabled:opacity-50"
+                          >
+                            {busy === 'upload' ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Upload className="w-3.5 h-3.5" />
+                            )}
+                            {busy === 'upload' ? 'Uploading…' : 'Upload image'}
+                          </button>
+                          <p className="text-[10px] text-[var(--theme-text-dim)]">
+                            PNG / JPEG / WebP · max 5MB
+                          </p>
+                        </div>
+
+                        {/* Generate */}
+                        <div className="space-y-1.5">
+                          <label className="text-[10px] font-mono uppercase tracking-wider text-[var(--theme-text-dim)]">
+                            Generate
+                          </label>
+                          <textarea
+                            value={avatarPrompts[persona.id] || ''}
+                            onChange={(e) =>
+                              setAvatarPrompts((prev) => ({
+                                ...prev,
+                                [persona.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="e.g. sharp-eyed skeptic with short dark hair"
+                            rows={2}
+                            disabled={isBusy}
+                            className="theme-input w-full text-xs resize-none"
+                          />
+                          <button
+                            type="button"
+                            disabled={isBusy || !(avatarPrompts[persona.id] || '').trim()}
+                            onClick={() => handleGenerateAvatar(persona.id)}
+                            className="btn-secondary w-full py-2 text-xs flex items-center justify-center gap-1.5 disabled:opacity-50"
+                          >
+                            {busy === 'generate' ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Wand2 className="w-3.5 h-3.5" />
+                            )}
+                            {busy === 'generate' ? 'Generating…' : 'Generate'}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Reset + status */}
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleResetPersona(persona.id)}
+                          className="btn-secondary px-3 py-1.5 text-xs text-red-400 hover:bg-red-500/10 flex items-center gap-1.5 disabled:opacity-50"
+                          title="Reset name and avatar to defaults"
+                        >
+                          {busy === 'reset' ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <RotateCcw className="w-3.5 h-3.5" />
+                          )}
+                          Reset
+                        </button>
+                        <div className="min-w-0 flex-1 text-right">
+                          {personaErrors[persona.id] && (
+                            <p className="text-xs text-red-400 flex items-center justify-end gap-1.5">
+                              <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                              <span className="truncate">{personaErrors[persona.id]}</span>
+                            </p>
+                          )}
+                          {personaSuccess[persona.id] && !personaErrors[persona.id] && (
+                            <p className="text-xs text-green-500 flex items-center justify-end gap-1.5">
+                              <Check className="w-3.5 h-3.5 flex-shrink-0" />
+                              {personaSuccess[persona.id]}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+                {personas.length === 0 && (
+                  <p className="text-xs text-[var(--theme-text-dim)] text-center py-4">
+                    Loading personas…
+                  </p>
+                )}
+              </div>
             </div>
 
             {/* Custom providers */}

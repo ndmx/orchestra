@@ -1,15 +1,18 @@
 'use client'
 
+import type { CSSProperties } from 'react'
 import { motion } from 'framer-motion'
 import Image from 'next/image'
 import { Cpu, Mic, Zap, Radio } from 'lucide-react'
 import { useTheme } from '@/contexts/ThemeContext'
+import { resolveAgentAvatar, isRemoteAvatar } from '@/lib/agentAvatar'
 
 interface Agent {
   id: string
   name: string
   role: string
   color: string
+  avatar_url?: string | null
 }
 
 interface TypingIndicatorProps {
@@ -17,19 +20,44 @@ interface TypingIndicatorProps {
   agents: Agent[]
 }
 
+function TypingAvatar({
+  src,
+  alt,
+  className,
+  style,
+}: {
+  src: string
+  alt: string
+  className?: string
+  style?: CSSProperties
+}) {
+  if (isRemoteAvatar(src)) {
+    return (
+      <img
+        src={src}
+        alt={alt}
+        className={className}
+        style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          objectFit: 'cover',
+          ...style,
+        }}
+      />
+    )
+  }
+  return <Image src={src} alt={alt} fill className={className} style={style} />
+}
+
 export default function TypingIndicator({ activeAgent, agents }: TypingIndicatorProps) {
   const { theme } = useTheme()
   const agent = agents.find(a => a.id === activeAgent)
   const color = agent?.color || 'var(--theme-accent)'
+  // Prefer live agent name (may be custom); never invent by capitalizing id
   const name = agent?.name || 'System'
-  
-  const agentImages: Record<string, string> = {
-    alex: '/agents/agent_alex.png',
-    pat: '/agents/agent_pat.png',
-    elena: '/agents/agent_elena.png',
-    rico: '/agents/agent_rico.png',
-    leo: '/agents/agent_leo.png',
-  }
+  const avatarSrc = activeAgent ? resolveAgentAvatar(activeAgent, agent?.avatar_url) : ''
 
   // Cyberpunk style
   if (theme === 'cyberpunk') {
@@ -49,8 +77,8 @@ export default function TypingIndicator({ activeAgent, agents }: TypingIndicator
               className="absolute inset-[2px] bg-[var(--theme-bg)]"
               style={{ clipPath: 'polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%)' }}
             >
-              {activeAgent && agentImages[activeAgent] ? (
-                <Image src={agentImages[activeAgent]} alt={name} fill className="object-cover" style={{ clipPath: 'polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%)' }} />
+              {activeAgent && avatarSrc ? (
+                <TypingAvatar src={avatarSrc} alt={name} className="object-cover" style={{ clipPath: 'polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%)' }} />
               ) : (
                 <div className="w-full h-full flex items-center justify-center font-display text-sm" style={{ color }}>{name[0]}</div>
               )}
@@ -101,9 +129,9 @@ export default function TypingIndicator({ activeAgent, agents }: TypingIndicator
       >
         <div className="relative">
           <div className="rounded-full p-[3px]" style={{ background: `linear-gradient(135deg, ${color}, var(--theme-accent))` }}>
-            <div className="w-12 h-12 rounded-full overflow-hidden bg-[var(--theme-bg)]">
-              {activeAgent && agentImages[activeAgent] ? (
-                <Image src={agentImages[activeAgent]} alt={name} fill className="object-cover" />
+            <div className="w-12 h-12 rounded-full overflow-hidden bg-[var(--theme-bg)] relative">
+              {activeAgent && avatarSrc ? (
+                <TypingAvatar src={avatarSrc} alt={name} className="object-cover" />
               ) : (
                 <div className="w-full h-full flex items-center justify-center font-display" style={{ backgroundColor: `${color}20`, color }}>{name[0]}</div>
               )}
@@ -148,11 +176,11 @@ export default function TypingIndicator({ activeAgent, agents }: TypingIndicator
     >
       <div className="relative">
         <div 
-          className="w-10 h-10 rounded-full overflow-hidden border-2"
+          className="w-10 h-10 rounded-full overflow-hidden border-2 relative"
           style={{ borderColor: color, boxShadow: `0 0 15px ${color}40` }}
         >
-          {activeAgent && agentImages[activeAgent] ? (
-            <Image src={agentImages[activeAgent]} alt={name} fill className="object-cover" />
+          {activeAgent && avatarSrc ? (
+            <TypingAvatar src={avatarSrc} alt={name} className="object-cover" />
           ) : (
             <div className="w-full h-full flex items-center justify-center text-sm font-semibold" style={{ backgroundColor: color, color: 'var(--theme-bg)' }}>{name[0]}</div>
           )}

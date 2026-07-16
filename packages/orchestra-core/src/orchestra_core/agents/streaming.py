@@ -46,9 +46,21 @@ class EnvelopeStreamParser:
         self._escape_buf = ""
         self._pending_high_surrogate: str = ""
 
+    # Key searches rescan the buffer per feed (O(n^2/chunk) if keys never appear,
+    # e.g. non-envelope prose). Envelopes put keys in the first few KB, so give
+    # up live extraction past this bound; the final full-buffer parse recovers.
+    SEARCH_CAP = 16384
+
     def feed(self, chunk: str) -> list[tuple[str, str]]:
         events: list[tuple[str, str]] = []
         self.raw += chunk
+
+        searching = (not self.thinking_emitted) or (not self._content_seen)
+        if searching and len(self.raw) > self.SEARCH_CAP:
+            self.thinking_emitted = True     # stop both searches
+            if not self._content_seen:
+                self._content_seen = True
+                self.content_done = True     # nothing streamed; done event carries it
 
         if not self.thinking_emitted:
             m = _THINKING_RE.search(self.raw)

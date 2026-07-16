@@ -278,34 +278,43 @@ export default function Home() {
     } catch (error) { console.error('Reset failed:', error) }
   }
 
-  // Sidebar: prefer live WS cast (reflects mid-session removals); fall back to selection
-  const sidebarAgents = useMemo(() => {
-    if (cast.length > 0) {
-      return cast.map((c) => {
-        const fallback = AGENTS.find((a) => a.id === c.agent_id)
-        return {
-          id: c.agent_id,
-          name: c.name || fallback?.name || c.agent_id,
-          role: c.role || fallback?.role || '',
-          color: c.color || fallback?.color || 'var(--theme-accent)',
-          provider: c.provider,
-          model: c.model,
-        }
-      })
-    }
-    const ids = effectiveSelection.length > 0
-      ? effectiveSelection
-      : AGENTS.map((a) => a.id)
-    return AGENTS.filter((a) => ids.includes(a.id)).map((a) => {
+  // Agents for chat colors/avatars — prefer GET /agents (custom names + avatar_url)
+  const displayAgents = useMemo(() => {
+    return AGENTS.map((a) => {
       const info = agentInfos.find((i) => i.id === a.id)
       return {
         ...a,
         name: info?.name || a.name,
         role: info?.role || a.role,
         color: info?.color || a.color,
+        avatar_url: info?.avatar_url ?? null,
       }
     })
-  }, [cast, effectiveSelection, agentInfos])
+  }, [agentInfos])
+
+  // Sidebar: prefer live WS cast membership (mid-session removals); names/avatars from GET /agents when available
+  const sidebarAgents = useMemo(() => {
+    if (cast.length > 0) {
+      return cast.map((c) => {
+        const info = agentInfos.find((i) => i.id === c.agent_id)
+        const fallback = displayAgents.find((a) => a.id === c.agent_id)
+        return {
+          id: c.agent_id,
+          // Prefer re-fetched persona customizations so Settings changes show immediately
+          name: info?.name || c.name || fallback?.name || c.agent_id,
+          role: info?.role || c.role || fallback?.role || '',
+          color: info?.color || c.color || fallback?.color || 'var(--theme-accent)',
+          provider: c.provider,
+          model: c.model,
+          avatar_url: info?.avatar_url ?? c.avatar_url ?? null,
+        }
+      })
+    }
+    const ids = effectiveSelection.length > 0
+      ? effectiveSelection
+      : AGENTS.map((a) => a.id)
+    return displayAgents.filter((a) => ids.includes(a.id))
+  }, [cast, effectiveSelection, agentInfos, displayAgents])
 
   const [copiedChat, setCopiedChat] = useState(false)
   
@@ -493,9 +502,11 @@ export default function Home() {
         <div className="flex-1 overflow-y-auto px-4 py-6 space-y-4">
           {messages.length === 0 && <EmptyState theme={theme} mode={scenarioMode} />}
           <AnimatePresence>
-            {messages.map((message) => <ChatMessage key={message.id} message={message} agents={AGENTS} />)}
+            {messages.map((message) => (
+              <ChatMessage key={message.id} message={message} agents={displayAgents} />
+            ))}
           </AnimatePresence>
-          {isProcessing && <TypingIndicator activeAgent={activeAgent} agents={AGENTS} />}
+          {isProcessing && <TypingIndicator activeAgent={activeAgent} agents={sidebarAgents} />}
           <div ref={messagesEndRef} />
         </div>
         
