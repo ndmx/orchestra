@@ -785,3 +785,198 @@ html, body {
   0%, 100% { opacity: 1; }
   50% { opacity: 0; }
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   STAGE VIEW — broadcast studio
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.stage-view {
+  background: #050608;
+  isolation: isolate;
+}
+
+.stage-backdrop {
+  background:
+    radial-gradient(ellipse 70% 50% at 50% 40%, rgba(40, 50, 80, 0.18) 0%, transparent 55%),
+    radial-gradient(ellipse 100% 80% at 50% 100%, rgba(0, 0, 0, 0.85) 0%, transparent 50%),
+    linear-gradient(180deg, #0a0c12 0%, #050608 40%, #030406 100%);
+}
+
+.stage-backdrop::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.02) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.02) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse 80% 70% at 50% 45%, black 20%, transparent 75%);
+  opacity: 0.7;
+}
+
+.stage-backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at center, transparent 40%, rgba(0, 0, 0, 0.55) 100%);
+  pointer-events: none;
+}
+
+.stage-on-air-live {
+  background: rgba(127, 29, 29, 0.45);
+  border-color: rgba(239, 68, 68, 0.65);
+  box-shadow: 0 0 16px rgba(239, 68, 68, 0.25), inset 0 0 12px rgba(239, 68, 68, 0.1);
+}
+
+.stage-on-air-standby {
+  background: rgba(15, 23, 42, 0.7);
+  border-color: rgba(100, 116, 139, 0.4);
+}
+
+.stage-agent-tile {
+  width: 100%;
+  height: 100%;
+  min-height: inherit;
+}
+
+.stage-tile-flip-scene,
+.stage-tile-flip-inner,
+.stage-tile-face {
+  width: 100%;
+  height: 100%;
+  min-height: 100%;
+}
+
+.stage-avatar-breathe {
+  animation: stage-breathe 8s ease-in-out infinite;
+  transform-origin: center center;
+  will-change: transform;
+}
+
+@keyframes stage-breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.045); }
+}
+
+.stage-avatar-sway {
+  animation: stage-breathe 8s ease-in-out infinite, stage-sway 6s ease-in-out infinite;
+}
+
+@keyframes stage-sway {
+  0%, 100% { filter: brightness(0.75); }
+  40% { filter: brightness(0.68); }
+  70% { filter: brightness(0.8); }
+}
+
+.stage-waveform-bar {
+  height: 4px;
+  animation: stage-wave 0.45s ease-in-out infinite alternate;
+}
+
+.stage-waveform-bar:nth-child(1) { animation-duration: 0.38s; }
+.stage-waveform-bar:nth-child(2) { animation-duration: 0.52s; }
+.stage-waveform-bar:nth-child(3) { animation-duration: 0.41s; }
+.stage-waveform-bar:nth-child(4) { animation-duration: 0.48s; }
+.stage-waveform-bar:nth-child(5) { animation-duration: 0.35s; }
+
+@keyframes stage-wave {
+  0% { height: 3px; }
+  100% { height: 12px; }
+}
+
+.stage-noise {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+  background-size: 120px 120px;
+  animation: stage-noise-shift 0.15s steps(2) infinite;
+  mix-blend-mode: overlay;
+}
+
+@keyframes stage-noise-shift {
+  0% { transform: translate(0, 0); }
+  25% { transform: translate(-2%, 1%); }
+  50% { transform: translate(1%, -2%); }
+  75% { transform: translate(-1%, 2%); }
+  100% { transform: translate(0, 0); }
+}
+
+.stage-ticker-track {
+  mask-image: linear-gradient(90deg, transparent, black 2%, black 98%, transparent);
+}
+
+.stage-ticker-crawl {
+  display: inline-flex;
+  width: max-content;
+  animation: stage-ticker-scroll 50s linear infinite;
+  will-change: transform;
+}
+
+.stage-ticker-crawl > span {
+  padding-right: 3rem;
+}
+
+@keyframes stage-ticker-scroll {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+
+.stage-guest-mic {
+  background: linear-gradient(180deg, rgba(12, 14, 20, 0.95) 0%, rgba(8, 9, 14, 0.98) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.stage-guest-mic .theme-input {
+  background: rgba(0, 0, 0, 0.45);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #e2e8f0;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.875rem;
+}
+
+.stage-guest-mic .theme-input:focus {
+  border-color: rgba(239, 68, 68, 0.55);
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.15);
+}
+
+.stage-guest-mic .btn-primary {
+  background: #b91c1c;
+  color: #fff;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.7rem;
+}
+
+.stage-guest-mic .btn-primary:hover {
+  box-shadow: 0 0 18px rgba(239, 68, 68, 0.45);
+}
+
+.stage-view-toggle {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--theme-border);
+  background: var(--theme-card);
+  border-radius: 9999px;
+}
+
+.stage-view-toggle button {
+  padding: 0.3rem 0.7rem;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border-radius: 9999px;
+  color: var(--theme-text-dim);
+  transition: all 0.15s ease;
+}
+
+.stage-view-toggle button[data-active='true'] {
+  background: var(--theme-accent);
+  color: var(--theme-bg);
+}
+
+/* Stage commits to dark broadcast look even on light themes */
+.stage-view,
+.stage-view * {
+  --stage-fg: #e2e8f0;
+}

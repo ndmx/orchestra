@@ -2,17 +2,20 @@
 
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Send, RotateCcw, Sparkles, MessageCircle, Plus, Clock, Radio, Zap, Terminal, Mic, Check, ClipboardList, Settings, X, Eye, EyeOff, Users, ChevronDown } from 'lucide-react'
+import { Send, RotateCcw, Sparkles, MessageCircle, Plus, Clock, Radio, Zap, Terminal, Mic, Check, ClipboardList, Settings, X, Eye, EyeOff, Users, ChevronDown, Tv, MessagesSquare } from 'lucide-react'
 import AgentSidebar from '@/components/AgentSidebar'
 import ChatMessage from '@/components/ChatMessage'
 import TypingIndicator from '@/components/TypingIndicator'
 import ThemeSwitcher from '@/components/ThemeSwitcher'
 import SettingsModal from '@/components/SettingsModal'
 import type { AgentInfo } from '@/components/SettingsModal'
+import StageView from '@/components/stage/StageView'
 import { useWebSocket } from '@/hooks/useWebSocket'
 import type { CastAgent } from '@/hooks/useWebSocket'
 import { useTheme } from '@/contexts/ThemeContext'
 import { useApiKeys } from '@/contexts/ApiKeysContext'
+
+type ViewMode = 'stage' | 'classic'
 
 interface Message {
   id: string
@@ -77,7 +80,25 @@ export default function Home() {
    * reconnecting the WS (show continues with remaining cast).
    */
   const [sessionDropped, setSessionDropped] = useState<Set<string>>(() => new Set())
+  /** Stage is the default primary UI; Classic keeps the original chat layout */
+  const [viewMode, setViewMode] = useState<ViewMode>('stage')
+  /** Last content_chunk agent — drives multi-speaker caption preference */
+  const [lastChunkAgentId, setLastChunkAgentId] = useState<string | null>(null)
+  /** Signal-lost tile animation for mid-session removals */
+  const [stageRemoved, setStageRemoved] = useState<{
+    id: string
+    agent: {
+      id: string
+      name: string
+      role: string
+      color: string
+      provider?: string
+      model?: string
+      avatar_url?: string | null
+    }
+  } | null>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const isStage = viewMode === 'stage'
 
   const fetchAgents = useCallback(async () => {
     try {
@@ -148,9 +169,10 @@ export default function Home() {
       setMessages(prev => [...prev, {
         id: `${Date.now()}-${data.agent_id}`, type: 'agent', agentId: data.agent_id, agentName: data.agent_name,
         agentRole: data.agent_role, content: '', thinking: data.thinking || '', signal: 'none',
-        timestamp: data.timestamp, isStreaming: true,
+        timestamp: data.timestamp || new Date().toISOString(), isStreaming: true,
       }])
     } else if (data.type === 'content_chunk') {
+      if (data.agent_id) setLastChunkAgentId(data.agent_id)
       setMessages(prev => prev.map(msg => msg.agentId === data.agent_id && msg.isStreaming ? { ...msg, content: msg.content + data.chunk } : msg))
     } else if (data.type === 'agent_metadata') {
       setMessages(prev => prev.map(msg => msg.agentId === data.agent_id && msg.isStreaming ? { ...msg, signal: data.signal || 'none' } : msg))
@@ -161,7 +183,8 @@ export default function Home() {
       setActiveAgent(data.agent_id)
       setMessages(prev => [...prev, {
         id: `${Date.now()}-${data.agent_id}`, type: 'agent', agentId: data.agent_id, agentName: data.agent_name,
-        agentRole: data.agent_role, content: data.content, thinking: data.thinking || '', signal: data.signal, timestamp: data.timestamp,
+        agentRole: data.agent_role, content: data.content, thinking: data.thinking || '', signal: data.signal,
+        timestamp: data.timestamp || new Date().toISOString(),
       }])
       setTimeout(() => setActiveAgent(null), 500)
     } else if (data.type === 'agent_removed') {
@@ -171,6 +194,21 @@ export default function Home() {
         !reason || /connection|provider|key|lost|unreachable/i.test(reason)
           ? 'connection lost'
           : reason
+      if (data.agent_id) {
+        const fallback = AGENTS.find((a) => a.id === data.agent_id)
+        setStageRemoved({
+          id: data.agent_id,
+          agent: {
+            id: data.agent_id,
+            name: data.agent_name || fallback?.name || data.agent_id,
+            role: data.agent_role || fallback?.role || '',
+            color: data.color || fallback?.color || 'var(--theme-accent)',
+            provider: data.provider,
+            model: data.model,
+            avatar_url: data.avatar_url ?? null,
+          },
+        })
+      }
       setSessionDropped((prev) => {
         const next = new Set(prev)
         if (data.agent_id) next.add(data.agent_id)
@@ -188,9 +226,12 @@ export default function Home() {
       ])
     } else if (data.type === 'reveal') {
       setModelsRevealed(true)
+      // Classic view shows the reveal modal; stage uses staggered tile flips
       setShowReveal(true)
     } else if (data.type === 'done') {
-      setActiveAgent(null); fetchChats()
+      setActiveAgent(null)
+      setLastChunkAgentId(null)
+      fetchChats()
     } else if (data.type === 'error') {
       console.error('Server error:', data.message); setActiveAgent(null)
     }
@@ -231,6 +272,8 @@ export default function Home() {
     setShowReveal(false)
     setModelsRevealed(false)
     setSessionDropped(new Set())
+    setLastChunkAgentId(null)
+    setStageRemoved(null)
     setScenarioMode(mode)
   }
 
@@ -252,6 +295,8 @@ export default function Home() {
     setActiveAgent(null)
     setShowReveal(false)
     setModelsRevealed(false)
+    setLastChunkAgentId(null)
+    setStageRemoved(null)
     setSelectedSpeakers(next)
   }
 
@@ -274,9 +319,23 @@ export default function Home() {
       setCurrentChatId(null)
       setShowReveal(false)
       setSessionDropped(new Set())
+      setLastChunkAgentId(null)
+      setStageRemoved(null)
       await fetchChats()
     } catch (error) { console.error('Reset failed:', error) }
   }
+
+  const handleRemovedAnimationDone = useCallback((agentId: string) => {
+    setStageRemoved((prev) => (prev?.id === agentId ? null : prev))
+  }, [])
+
+  // Stage handles reveal via tile flip — dismiss modal state so Classic isn't surprised later
+  useEffect(() => {
+    if (isStage && showReveal) {
+      setShowReveal(false)
+      clearReveal()
+    }
+  }, [isStage, showReveal, clearReveal])
 
   // Agents for chat colors/avatars — prefer GET /agents (custom names + avatar_url)
   const displayAgents = useMemo(() => {
@@ -363,19 +422,22 @@ export default function Home() {
   const showBlindBadges = scenarioMode === 'blind_panel' && !modelsRevealed
 
   return (
-    <div className="flex h-screen bg-[var(--theme-bg)]">
-      <AgentSidebar
-        agents={sidebarAgents}
-        activeAgent={activeAgent}
-        agentActivity={agentActivity}
-        blind={showBlindBadges}
-        cast={cast}
-      />
+    <div className={`flex h-screen ${isStage ? 'bg-[#050608]' : 'bg-[var(--theme-bg)]'}`}>
+      {/* Classic left agent sidebar — hidden on stage (tiles replace it) */}
+      {!isStage && (
+        <AgentSidebar
+          agents={sidebarAgents}
+          activeAgent={activeAgent}
+          agentActivity={agentActivity}
+          blind={showBlindBadges}
+          cast={cast}
+        />
+      )}
       
-      <div className="flex-1 flex flex-col relative z-10">
+      <div className="flex-1 flex flex-col relative z-10 min-w-0">
         {/* Header */}
-        <header className={`theme-panel mx-4 mt-4 ${theme === 'mission-control' ? 'mc-panel' : ''}`}>
-          {theme === 'mission-control' && (
+        <header className={`theme-panel ${isStage ? 'mx-0 mt-0 rounded-none border-x-0 border-t-0' : 'mx-4 mt-4'} ${theme === 'mission-control' && !isStage ? 'mc-panel' : ''}`}>
+          {theme === 'mission-control' && !isStage && (
             <>
               <div className="hex-corner hex-corner-tl" />
               <div className="hex-corner hex-corner-tr" />
@@ -383,14 +445,14 @@ export default function Home() {
               <div className="hex-corner hex-corner-br" />
             </>
           )}
-          {theme === 'cyberpunk' && <div className="corner-accent" />}
+          {theme === 'cyberpunk' && !isStage && <div className="corner-accent" />}
           
-          <div className="flex items-center justify-between px-5 py-4">
-            <div className="flex items-center gap-3">
+          <div className="flex items-center justify-between px-4 sm:px-5 py-3 sm:py-4 gap-3 flex-wrap">
+            <div className="flex items-center gap-3 min-w-0">
               <motion.div animate={isProcessing ? { rotate: 360 } : {}} transition={{ duration: 2, repeat: isProcessing ? Infinity : 0, ease: "linear" }}>
                 <HeaderIcon className="w-7 h-7 text-[var(--theme-accent)]" style={{ filter: theme === 'cyberpunk' || theme === 'mission-control' ? 'drop-shadow(0 0 10px var(--theme-accent))' : undefined }} />
               </motion.div>
-              <div>
+              <div className="min-w-0">
                 <h1 
                   className={`font-display text-xl font-bold ${theme === 'cyberpunk' ? 'glitch neon-text-pink' : ''}`}
                   style={{ 
@@ -403,11 +465,34 @@ export default function Home() {
                 >
                   {title}
                 </h1>
-                <p className="text-xs text-[var(--theme-text-dim)] font-mono">{subtitle}</p>
+                <p className="text-xs text-[var(--theme-text-dim)] font-mono truncate">{subtitle}</p>
               </div>
             </div>
             
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2 sm:gap-3 flex-wrap justify-end">
+              {/* View toggle: Stage (default) | Classic */}
+              <div className="stage-view-toggle" role="group" aria-label="View mode">
+                <button
+                  type="button"
+                  data-active={isStage}
+                  onClick={() => setViewMode('stage')}
+                  title="Stage view"
+                  className="flex items-center gap-1"
+                >
+                  <Tv className="w-3 h-3" />
+                  Stage
+                </button>
+                <button
+                  type="button"
+                  data-active={!isStage}
+                  onClick={() => setViewMode('classic')}
+                  title="Classic chat view"
+                  className="flex items-center gap-1"
+                >
+                  <MessagesSquare className="w-3 h-3" />
+                  Classic
+                </button>
+              </div>
               <ModeSelector
                 mode={scenarioMode}
                 onChange={handleModeChange}
@@ -457,13 +542,13 @@ export default function Home() {
             </div>
           </div>
           
-          {/* Phase indicator (hidden in 1:1) */}
-          {showPhaseIndicator && (
+          {/* Phase indicator — classic only (stage has RundownBar) */}
+          {showPhaseIndicator && !isStage && (
             <PhaseIndicator currentPhase={currentPhase} theme={theme} />
           )}
 
-          {/* Status bar */}
-          {(theme === 'mission-control' || theme === 'cyberpunk') && (
+          {/* Status bar — classic themed chrome */}
+          {!isStage && (theme === 'mission-control' || theme === 'cyberpunk') && (
             <div className="px-5 py-2 border-t border-[var(--theme-border)] flex items-center gap-6 text-[10px] font-mono">
               <span className="text-[var(--theme-text-dim)]">
                 {theme === 'mission-control' ? 'MESSAGES:' : 'PACKETS:'} <span className="text-[var(--theme-accent)]">{messages.length}</span>
@@ -483,13 +568,17 @@ export default function Home() {
 
         {/* Blind mode banner */}
         {showBlindBadges && (
-          <div className="mx-4 mt-2">
+          <div className={isStage ? 'px-3 sm:px-4 mt-2' : 'mx-4 mt-2'}>
             <div
               className="flex items-center gap-2 px-3 py-1.5 text-[11px] font-mono rounded-sm"
               style={{
-                background: 'color-mix(in srgb, var(--theme-warning) 12%, var(--theme-panel))',
-                border: '1px solid color-mix(in srgb, var(--theme-warning) 35%, var(--theme-border))',
-                color: 'var(--theme-warning)',
+                background: isStage
+                  ? 'rgba(245, 158, 11, 0.12)'
+                  : 'color-mix(in srgb, var(--theme-warning) 12%, var(--theme-panel))',
+                border: isStage
+                  ? '1px solid rgba(245, 158, 11, 0.35)'
+                  : '1px solid color-mix(in srgb, var(--theme-warning) 35%, var(--theme-border))',
+                color: isStage ? '#fbbf24' : 'var(--theme-warning)',
               }}
             >
               <EyeOff className="w-3.5 h-3.5 flex-shrink-0" />
@@ -497,93 +586,162 @@ export default function Home() {
             </div>
           </div>
         )}
-        
-        {/* Messages */}
-        <div className="flex-1 overflow-y-auto px-4 py-6 space-y-4">
-          {messages.length === 0 && <EmptyState theme={theme} mode={scenarioMode} />}
-          <AnimatePresence>
-            {messages.map((message) => (
-              <ChatMessage key={message.id} message={message} agents={displayAgents} />
-            ))}
-          </AnimatePresence>
-          {isProcessing && <TypingIndicator activeAgent={activeAgent} agents={sidebarAgents} />}
-          <div ref={messagesEndRef} />
-        </div>
-        
-        {/* Input */}
-        <div className="px-4 pb-4">
-          <div className={`theme-panel p-4 ${theme === 'mission-control' ? 'mc-panel' : ''} ${theme === 'cyberpunk' ? 'corner-accent' : ''}`}>
-            {theme === 'mission-control' && (
-              <>
-                <div className="hex-corner hex-corner-tl" />
-                <div className="hex-corner hex-corner-br" />
-              </>
-            )}
-            {(theme === 'mission-control' || theme === 'cyberpunk') && (
-              <div className="text-[10px] font-mono text-[var(--theme-accent)] mb-3 tracking-widest">
-                {theme === 'mission-control' ? '> COMMAND INPUT' : '> COMMAND_LINE'}
-              </div>
-            )}
-            {theme === 'podcast-studio' && (
-              <div className="text-xs font-display text-[var(--theme-accent)] mb-3">📞 Caller Line Open</div>
-            )}
-            <div className="flex gap-3 max-w-4xl mx-auto">
-              <input
-                type="text" value={input} onChange={(e) => setInput(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-                placeholder={theme === 'cyberpunk' ? 'Enter query...' : 'Ask something...'}
-                className="theme-input flex-1" disabled={isProcessing}
-              />
-              <motion.button whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }} onClick={handleSend}
-                disabled={isProcessing || !input.trim()}
-                className="btn-primary px-6 flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                <Send className="w-4 h-4" />
-                <span className={theme === 'mission-control' || theme === 'cyberpunk' ? 'tracking-wider' : ''}>
-                  {theme === 'cyberpunk' ? 'EXEC' : 'Send'}
-                </span>
-              </motion.button>
+
+        {/* Connection warning when offline */}
+        {!isConnected && (
+          <div className={isStage ? 'px-3 sm:px-4 mt-2' : 'mx-4 mt-2'}>
+            <div className="flex items-center gap-2 px-3 py-1.5 text-[11px] font-mono rounded-sm border border-red-500/40 bg-red-950/40 text-red-300">
+              <Radio className="w-3.5 h-3.5 flex-shrink-0" />
+              <span>Connection lost — attempting to rejoin the broadcast…</span>
             </div>
           </div>
-        </div>
-      </div>
-      
-      {/* Right sidebar */}
-      <div className="w-72 theme-sidebar border-l border-[var(--theme-border)] hidden lg:flex lg:flex-col relative z-10">
-        <div className={`p-5 border-b border-[var(--theme-border)] flex items-center justify-between ${theme === 'mission-control' ? 'mc-panel-header' : ''}`}>
-          <h3 
-            className="font-display text-sm font-semibold"
-            style={{ 
-              color: theme === 'mission-control' || theme === 'cyberpunk' ? 'var(--theme-accent)' : 'var(--theme-text)',
-              textTransform: theme === 'mission-control' || theme === 'cyberpunk' ? 'uppercase' : 'none',
-              letterSpacing: theme === 'mission-control' || theme === 'cyberpunk' ? '0.15em' : 'normal'
-            }}
-          >
-            {sidebarTitle}
-          </h3>
-          <button onClick={handleReset} className="btn-secondary p-2" title="New chat">
-            <Plus className="w-4 h-4 text-[var(--theme-text-dim)]" />
-          </button>
-        </div>
-        
-        {messages.length > 0 && !currentChatId && (
-          <CurrentSessionIndicator theme={theme} messageCount={messages.length} />
         )}
         
-        <div className="flex-1 overflow-y-auto p-4 space-y-2">
-          {chats.map((chat) => (
-            <ChatCard key={chat.id} chat={chat} isActive={currentChatId === chat.id} onClick={() => loadChat(chat.id)} theme={theme} />
-          ))}
-          {chats.length === 0 && (
-            <div className="text-center py-10">
-              <MessageCircle className="w-12 h-12 mx-auto text-[var(--theme-text-dim)] mb-3 opacity-30" />
-              <p className="text-sm text-[var(--theme-text-dim)]">
-                {theme === 'cyberpunk' ? 'NO_DATA_FOUND' : 'No conversations yet'}
-              </p>
+        {isStage ? (
+          <StageView
+            agents={sidebarAgents}
+            agentActivity={agentActivity}
+            messages={messages}
+            displayAgents={displayAgents}
+            currentPhase={currentPhase}
+            isProcessing={isProcessing}
+            blind={showBlindBadges}
+            modelsRevealed={modelsRevealed || scenarioMode !== 'blind_panel'}
+            scenarioMode={scenarioMode}
+            lastChunkAgentId={lastChunkAgentId}
+            removedAgentId={stageRemoved?.id ?? null}
+            removedAgentSnapshot={stageRemoved?.agent ?? null}
+            onRemovedAnimationDone={handleRemovedAnimationDone}
+          />
+        ) : (
+          <>
+            {/* Messages — classic layout */}
+            <div className="flex-1 overflow-y-auto px-4 py-6 space-y-4">
+              {messages.length === 0 && <EmptyState theme={theme} mode={scenarioMode} />}
+              <AnimatePresence>
+                {messages.map((message) => (
+                  <ChatMessage key={message.id} message={message} agents={displayAgents} />
+                ))}
+              </AnimatePresence>
+              {isProcessing && <TypingIndicator activeAgent={activeAgent} agents={sidebarAgents} />}
+              <div ref={messagesEndRef} />
+            </div>
+          </>
+        )}
+        
+        {/* Input — guest mic on stage, classic themed panel otherwise */}
+        <div className={isStage ? 'px-0 pb-0 flex-shrink-0' : 'px-4 pb-4'}>
+          {isStage ? (
+            <div className="stage-guest-mic px-4 py-3">
+              <div className="flex items-center gap-2 mb-2">
+                <Mic className="w-3.5 h-3.5 text-red-400" />
+                <span className="font-mono text-[10px] tracking-[0.2em] uppercase text-slate-400">
+                  Your Line (Guest)
+                </span>
+                {isProcessing && (
+                  <span className="font-mono text-[9px] tracking-widest text-red-400/80 uppercase ml-auto animate-pulse">
+                    Hold for panel
+                  </span>
+                )}
+              </div>
+              <div className="flex gap-3 max-w-4xl mx-auto">
+                <input
+                  type="text"
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && handleSend()}
+                  placeholder="Open your mic — ask the panel anything…"
+                  className="theme-input flex-1"
+                  disabled={isProcessing}
+                />
+                <motion.button
+                  whileHover={{ scale: 1.02 }}
+                  whileTap={{ scale: 0.98 }}
+                  onClick={handleSend}
+                  disabled={isProcessing || !input.trim()}
+                  className="btn-primary px-6 flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <Mic className="w-4 h-4" />
+                  <span>Go Live</span>
+                </motion.button>
+              </div>
+            </div>
+          ) : (
+            <div className={`theme-panel p-4 ${theme === 'mission-control' ? 'mc-panel' : ''} ${theme === 'cyberpunk' ? 'corner-accent' : ''}`}>
+              {theme === 'mission-control' && (
+                <>
+                  <div className="hex-corner hex-corner-tl" />
+                  <div className="hex-corner hex-corner-br" />
+                </>
+              )}
+              {(theme === 'mission-control' || theme === 'cyberpunk') && (
+                <div className="text-[10px] font-mono text-[var(--theme-accent)] mb-3 tracking-widest">
+                  {theme === 'mission-control' ? '> COMMAND INPUT' : '> COMMAND_LINE'}
+                </div>
+              )}
+              {theme === 'podcast-studio' && (
+                <div className="text-xs font-display text-[var(--theme-accent)] mb-3">📞 Caller Line Open</div>
+              )}
+              <div className="flex gap-3 max-w-4xl mx-auto">
+                <input
+                  type="text" value={input} onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && handleSend()}
+                  placeholder={theme === 'cyberpunk' ? 'Enter query...' : 'Ask something...'}
+                  className="theme-input flex-1" disabled={isProcessing}
+                />
+                <motion.button whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }} onClick={handleSend}
+                  disabled={isProcessing || !input.trim()}
+                  className="btn-primary px-6 flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <Send className="w-4 h-4" />
+                  <span className={theme === 'mission-control' || theme === 'cyberpunk' ? 'tracking-wider' : ''}>
+                    {theme === 'cyberpunk' ? 'EXEC' : 'Send'}
+                  </span>
+                </motion.button>
+              </div>
             </div>
           )}
         </div>
       </div>
+      
+      {/* Right sidebar — classic only */}
+      {!isStage && (
+        <div className="w-72 theme-sidebar border-l border-[var(--theme-border)] hidden lg:flex lg:flex-col relative z-10">
+          <div className={`p-5 border-b border-[var(--theme-border)] flex items-center justify-between ${theme === 'mission-control' ? 'mc-panel-header' : ''}`}>
+            <h3 
+              className="font-display text-sm font-semibold"
+              style={{ 
+                color: theme === 'mission-control' || theme === 'cyberpunk' ? 'var(--theme-accent)' : 'var(--theme-text)',
+                textTransform: theme === 'mission-control' || theme === 'cyberpunk' ? 'uppercase' : 'none',
+                letterSpacing: theme === 'mission-control' || theme === 'cyberpunk' ? '0.15em' : 'normal'
+              }}
+            >
+              {sidebarTitle}
+            </h3>
+            <button onClick={handleReset} className="btn-secondary p-2" title="New chat">
+              <Plus className="w-4 h-4 text-[var(--theme-text-dim)]" />
+            </button>
+          </div>
+          
+          {messages.length > 0 && !currentChatId && (
+            <CurrentSessionIndicator theme={theme} messageCount={messages.length} />
+          )}
+          
+          <div className="flex-1 overflow-y-auto p-4 space-y-2">
+            {chats.map((chat) => (
+              <ChatCard key={chat.id} chat={chat} isActive={currentChatId === chat.id} onClick={() => loadChat(chat.id)} theme={theme} />
+            ))}
+            {chats.length === 0 && (
+              <div className="text-center py-10">
+                <MessageCircle className="w-12 h-12 mx-auto text-[var(--theme-text-dim)] mb-3 opacity-30" />
+                <p className="text-sm text-[var(--theme-text-dim)]">
+                  {theme === 'cyberpunk' ? 'NO_DATA_FOUND' : 'No conversations yet'}
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
       
       <ThemeSwitcher />
       <SettingsModal
@@ -592,9 +750,9 @@ export default function Home() {
         onAgentsChanged={fetchAgents}
       />
 
-      {/* The Reveal modal */}
+      {/* Reveal modal — classic view only (stage uses tile flip) */}
       <AnimatePresence>
-        {showReveal && reveal && reveal.length > 0 && (
+        {!isStage && showReveal && reveal && reveal.length > 0 && (
           <RevealModal agents={reveal} onDismiss={handleDismissReveal} theme={theme} />
         )}
       </AnimatePresence>
