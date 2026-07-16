@@ -36,6 +36,7 @@ from orchestra_core.protocol import (
     AgentDoneEvent,
     AgentErrorEvent,
     AgentMetadataEvent,
+    AgentRemovedEvent,
     AgentStartEvent,
     CastEvent,
     CastMember,
@@ -77,6 +78,16 @@ class AgentInfo(BaseModel):
     name: str
     role: str
     color: str
+    available: bool = True
+    custom_provider: bool = False
+
+
+class ProviderOverride(BaseModel):
+    """Run a persona on a user-chosen OpenAI-compatible endpoint."""
+    agent_id: str
+    base_url: str
+    model_name: str
+    api_key: Optional[str] = None
 
 
 class ChatResponse(BaseModel):
@@ -111,6 +122,7 @@ KEY_ENV_NAMES = {
 
 PROVIDER_LABELS = {
     "xai": "xAI", "openai": "OpenAI", "anthropic": "Anthropic", "google": "Google",
+    "openai_compatible": "Custom",
 }
 
 
@@ -164,9 +176,15 @@ async def root():
 
 @app.get("/agents", response_model=list[AgentInfo])
 async def get_agents():
+    """All personas with availability: a speaker is usable if their default
+    provider has a key OR a custom provider override is set for them."""
     configs = get_agent_configs(sessions.default_keystore)
     return [
-        AgentInfo(id=agent_id, name=c.name, role=c.role, color=c.color)
+        AgentInfo(
+            id=agent_id, name=c.name, role=c.role, color=c.color,
+            available=bool(c.model.api_key) or agent_id in sessions.provider_overrides,
+            custom_provider=agent_id in sessions.provider_overrides,
+        )
         for agent_id, c in configs.items()
     ]
 
@@ -242,9 +260,11 @@ async def chat(message: ChatMessage):
 async def websocket_chat(websocket: WebSocket):
     """Streaming endpoint. Optional ?session_id= resumes an existing session."""
     await websocket.accept()
+    cast_param = websocket.query_params.get("cast")  # e.g. "alex,elena,rico"
     session = sessions.get_or_create(
         websocket.query_params.get("session_id"),
         scenario=websocket.query_params.get("scenario", "podcast_panel"),
+        cast_filter=[c.strip() for c in cast_param.split(",")] if cast_param else None,
     )
     sid = session.id
     await websocket.send_json(SessionCreatedEvent(
@@ -336,6 +356,13 @@ async def websocket_chat(websocket: WebSocket):
                             message=event.get("data", "Unknown error"),
                         ).to_wire())
 
+                    elif etype == "agent_removed":
+                        await websocket.send_json(AgentRemovedEvent(
+                            agent_id=agent_id,
+                            agent_name=event.get("agent_name", ""),
+                            reason=event.get("reason", ""),
+                        ).to_wire())
+
                     elif etype == "phase":
                         await websocket.send_json(PhaseChangedEvent(
                             phase=event.get("phase", ""),
@@ -404,6 +431,25 @@ async def clear_api_keys():
     """Forget all UI-supplied keys (env-file keys still apply). For 'Clear All'."""
     sessions.default_keystore.clear()
     return {"status": "ok", "message": "UI-supplied keys cleared for new sessions"}
+
+
+@app.post("/providers")
+async def set_provider_override(override: ProviderOverride):
+    """Point a persona at a custom OpenAI-compatible endpoint (OpenRouter,
+    Ollama, LM Studio, a personal gateway...). Key values are never echoed."""
+    sessions.set_provider_override(
+        override.agent_id.lower(), override.base_url,
+        override.model_name, override.api_key or "",
+    )
+    logger.info(f"Provider override set for {override.agent_id}: "
+                f"{override.base_url} / {override.model_name}")
+    return {"status": "ok", "agent_id": override.agent_id.lower()}
+
+
+@app.delete("/providers/{agent_id}")
+async def clear_provider_override(agent_id: str):
+    existed = sessions.clear_provider_override(agent_id.lower())
+    return {"status": "ok", "removed": existed}
 
 
 @app.get("/api-keys/status")

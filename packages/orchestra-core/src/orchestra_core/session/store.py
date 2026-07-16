@@ -17,7 +17,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
+from dataclasses import replace as dc_replace
+
 from ..config import get_agent_configs
+from ..config.models import ModelConfig
 from ..keystore import KeyStore
 from ..orchestration import Orchestrator
 from .manager import ActionManager
@@ -27,11 +30,16 @@ logger = logging.getLogger("orchestra.session")
 
 class Session:
     def __init__(self, session_id: str, action: ActionManager, keystore: KeyStore,
-                 scenario: str = "podcast_panel"):
+                 scenario: str = "podcast_panel", cast_filter=None,
+                 provider_overrides: Optional[dict] = None):
         self.id = session_id
         self.action = action
         self.keystore = keystore
         self.scenario = scenario
+        self.cast_filter = cast_filter
+        # agent_id -> {"base_url", "model_name", "api_key"}: run this persona on
+        # a user-chosen OpenAI-compatible endpoint instead of the default provider
+        self.provider_overrides = dict(provider_overrides or {})
         self.created_at = datetime.now().isoformat()
         self.revealed = False   # Blind Panel: provenance reveal sent yet?
         self._orchestrator: Optional[Orchestrator] = None
@@ -43,9 +51,19 @@ class Session:
     @property
     def orchestrator(self) -> Orchestrator:
         if self._orchestrator is None:
+            configs = get_agent_configs(self.keystore)
+            for agent_id, o in self.provider_overrides.items():
+                if agent_id in configs:
+                    configs[agent_id] = dc_replace(configs[agent_id], model=ModelConfig(
+                        provider="openai_compatible",
+                        model_name=o["model_name"],
+                        api_key=o.get("api_key", ""),
+                        base_url=o["base_url"],
+                    ))
             self._orchestrator = Orchestrator(
-                agent_configs=get_agent_configs(self.keystore),
+                agent_configs=configs,
                 scenario=self.scenario,
+                cast_filter=self.cast_filter,
             )
         return self._orchestrator
 
@@ -79,14 +97,17 @@ class SessionStore:
         # Keys set via the API land here and seed *new* sessions; set_key() also
         # propagates to existing sessions (rebuilding idle ones).
         self.default_keystore = default_keystore or KeyStore()
+        self.provider_overrides: dict = {}
 
     def create(self, keystore: Optional[KeyStore] = None,
-               scenario: str = "podcast_panel") -> Session:
+               scenario: str = "podcast_panel", cast_filter=None) -> Session:
         ks = keystore or self.default_keystore.copy()
         session_id = uuid.uuid4().hex[:12]
         action = ActionManager(chats_dir=self._chats_dir)
         action.start_new_action()
-        session = Session(session_id, action=action, keystore=ks, scenario=scenario)
+        session = Session(session_id, action=action, keystore=ks, scenario=scenario,
+                          cast_filter=cast_filter,
+                          provider_overrides=self.provider_overrides)
         self._sessions[session_id] = session
         self._evict_if_needed()
         logger.info(f"Session created: {session_id} scenario={scenario} "
@@ -100,12 +121,12 @@ class SessionStore:
         return session
 
     def get_or_create(self, session_id: Optional[str] = None,
-                      scenario: str = "podcast_panel") -> Session:
+                      scenario: str = "podcast_panel", cast_filter=None) -> Session:
         if session_id:
             existing = self.get(session_id)
             if existing:
                 return existing
-        return self.create(scenario=scenario)
+        return self.create(scenario=scenario, cast_filter=cast_filter)
 
     def close(self, session_id: str) -> None:
         session = self._sessions.pop(session_id, None)
@@ -125,6 +146,24 @@ class SessionStore:
             session.keystore.set(name, value)
             if session.started:
                 session.rebuild()
+
+    def set_provider_override(self, agent_id: str, base_url: str,
+                              model_name: str, api_key: str = "") -> None:
+        """Run a persona on a custom OpenAI-compatible endpoint (all sessions)."""
+        override = {"base_url": base_url, "model_name": model_name, "api_key": api_key}
+        self.provider_overrides[agent_id] = override
+        for session in self._sessions.values():
+            session.provider_overrides[agent_id] = dict(override)
+            if session.started:
+                session.rebuild()
+
+    def clear_provider_override(self, agent_id: str) -> bool:
+        existed = self.provider_overrides.pop(agent_id, None) is not None
+        for session in self._sessions.values():
+            session.provider_overrides.pop(agent_id, None)
+            if session.started:
+                session.rebuild()
+        return existed
 
     def reset_all(self) -> int:
         """Reset every active session (single-user 'new conversation' semantics)."""

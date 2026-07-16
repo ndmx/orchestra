@@ -26,24 +26,52 @@ class Orchestrator:
         log_callback: Optional[Callable[[str], None]] = None,
         agent_configs: Optional[dict] = None,
         scenario: "str | Scenario" = "podcast_panel",
+        cast_filter: Optional[list[str]] = None,
     ):
+        """cast_filter limits the show to a subset of the scenario's cast.
+
+        Cast members whose provider has no API key are excluded up front (the
+        show runs with whoever is available) instead of erroring at call time.
+        """
         self.scenario = load_scenario(scenario)
         configs = agent_configs if agent_configs is not None else get_agent_configs()
 
+        wanted = self.scenario.cast
+        if cast_filter is not None:
+            requested = {c.lower() for c in cast_filter}
+            wanted = [n for n in wanted if n in requested]
+
         agents: dict[str, Agent] = {}
-        for name in self.scenario.cast:
+        excluded: list[str] = []
+        for name in wanted:
             if name not in configs:
                 raise ValueError(
                     f"Scenario '{self.scenario.name}' casts unknown agent '{name}'"
                 )
+            model = configs[name].model
+            # Custom endpoints (Ollama, LM Studio...) legitimately run keyless
+            if not model.api_key and model.provider != "openai_compatible":
+                excluded.append(name)
+                continue
             if name == self.scenario.moderator:
                 agents[name] = UnifiedAlexAgent(configs[name])
             else:
                 agents[name] = Agent(configs[name])
+
+        if not agents:
+            raise ValueError(
+                f"No usable speakers for scenario '{self.scenario.name}': "
+                f"cast {wanted} all lack API keys or were filtered out"
+            )
+        if excluded:
+            logger.warning(
+                f"Excluded from cast (no API key for their provider): {excluded}"
+            )
         logger.info(
             f"Initialized scenario '{self.scenario.name}' with cast {list(agents)}"
         )
 
+        self.excluded_cast = excluded
         self.engine = ScenarioEngine(self.scenario, agents, log_callback=log_callback)
 
     # --- properties the apps rely on ---

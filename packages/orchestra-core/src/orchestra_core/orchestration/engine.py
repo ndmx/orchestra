@@ -23,6 +23,9 @@ _PHASES = {p.value: p for p in Phase}
 
 
 class ScenarioEngine:
+    # Consecutive provider failures before a speaker is retired from the show
+    FAILURE_THRESHOLD = 2
+
     def __init__(
         self,
         scenario: Scenario,
@@ -35,6 +38,35 @@ class ScenarioEngine:
         self.conversation_log: list[dict] = []
         self.log_callback = log_callback
         self.routing = get_routing_policy(scenario.routing)
+        self.inactive: set[str] = set()          # retired speakers (dead providers)
+        self._failures: dict[str, int] = {}
+
+    def _available(self, name: str) -> bool:
+        return name in self.agents and name not in self.inactive
+
+    def _record_result(self, name: str, ok: bool) -> bool:
+        """Track consecutive failures; returns True when the speaker is retired."""
+        if ok:
+            self._failures[name] = 0
+            return False
+        self._failures[name] = self._failures.get(name, 0) + 1
+        if self._failures[name] >= self.FAILURE_THRESHOLD and name not in self.inactive:
+            self.inactive.add(name)
+            logger.warning(
+                f"[{self.scenario.name}] retiring '{name}' after "
+                f"{self._failures[name]} consecutive provider failures"
+            )
+            return True
+        return False
+
+    def _removal_event(self, name: str) -> dict:
+        agent = self.agents[name]
+        return {
+            "type": "agent_removed",
+            "agent_name": agent.name,
+            "agent_role": agent.role,
+            "reason": "provider connection lost",
+        }
 
     # ------------------------------------------------------------------ public
 
@@ -74,7 +106,7 @@ class ScenarioEngine:
             Leo sees Alex's framing and the opener before searching).
             """
             for j, s in bg_steps.items():
-                if j in background_tasks or s.speaker not in self.agents:
+                if j in background_tasks or not self._available(s.speaker):
                     continue
                 if j == 0 or j - 1 == current_idx or j == current_idx:
                     prompt = s.prompt.format(
@@ -127,7 +159,8 @@ class ScenarioEngine:
                             yield event
                             if event.get("type") == "done":
                                 content = event.get("full_content", "")
-                        prev_content, prev_speaker = content, name.capitalize()
+                        if content:   # a failed turn shouldn't blank the context
+                            prev_content, prev_speaker = content, name.capitalize()
 
             self.state.phase = Phase.IDLE
             self.state.exchanges_in_heat = 0
@@ -156,7 +189,7 @@ class ScenarioEngine:
         if directive == "@routed":
             candidates = [
                 n for n in (step.candidates or cast)
-                if n != moderator and n in self.agents
+                if n != moderator and self._available(n)
             ]
             if not candidates:
                 logger.warning(
@@ -174,17 +207,18 @@ class ScenarioEngine:
 
         if directive == "@others":
             excluded = set(step.exclude) | {moderator, self.state.opener}
-            others = [n for n in cast if n not in excluded and n in self.agents]
+            others = [n for n in cast if n not in excluded and self._available(n)]
             return others[: step.max_speakers]
 
         if directive == "@closer":
             priority = step.closer_priority or cast
             for name in priority:
-                if name != self.state.opener and name in self.agents:
+                if name != self.state.opener and self._available(name):
                     return [name]
-            return [priority[0]] if priority else []
+            fallback = [n for n in priority if self._available(n)]
+            return fallback[:1]
 
-        if directive not in self.agents:
+        if not self._available(directive):
             logger.warning(
                 f"[{self.scenario.name}] step speaker '{directive}' is not in the "
                 f"cast ({sorted(self.agents)}); skipping step"
@@ -206,13 +240,19 @@ class ScenarioEngine:
     async def _speak_stream(self, name, prompt, said_by, context_override=None):
         agent = self.agents[name]
         content = ""
+        got_done = False
         async for event in agent.generate_response_stream(
             prompt, speaker=said_by, context_override=context_override
         ):
             yield event
             if event.get("type") == "done":
+                got_done = True
                 content = event.get("full_content", "")
-        self._finish_turn(name, content)
+        if got_done:
+            self._record_result(name, ok=True)
+            self._finish_turn(name, content)
+        elif self._record_result(name, ok=False):
+            yield self._removal_event(name)
 
     async def _speak_parallel(self, speakers: list[str], prompt: str, said_by: str):
         """Interleaved parallel streaming (the 'live room' heat phase)."""
@@ -242,11 +282,14 @@ class ScenarioEngine:
                     break
                 yield event
                 if event.get("type") == "done":
+                    self._record_result(agent_name, ok=True)
                     self._finish_turn(agent_name, event.get("full_content", ""))
                     self.state.exchanges_in_heat += 1
                     active.discard(agent_name)
                 elif event.get("type") == "error":
                     active.discard(agent_name)
+                    if self._record_result(agent_name, ok=False):
+                        yield self._removal_event(agent_name)
         finally:
             # Covers timeout break AND early generator close: never gather on a
             # stalled pump without cancelling it first (that hangs forever), and

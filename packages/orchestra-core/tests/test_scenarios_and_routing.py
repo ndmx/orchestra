@@ -205,3 +205,75 @@ def test_cast_and_reveal_events():
         {"agent_id": "elena", "name": "Elena", "provider": "Anthropic",
          "model": "claude-opus-4-8"}]})
     assert reveal.agents[0].provider == "Anthropic"
+
+
+# --- speaker selection, keyless exclusion, mid-show retirement ---
+
+def test_cast_filter_limits_speakers(stubbed_cast):
+    orchestrator = Orchestrator(cast_filter=["alex", "elena"])
+    assert sorted(orchestrator.agents) == ["alex", "elena"]
+    responses = asyncio.run(orchestrator.process_user_input("Topic"))
+    speakers = {r.agent_name.lower() for r in responses}
+    assert speakers == {"alex", "elena"}   # no pat/rico/leo turns, no errors
+
+
+def test_keyless_agents_excluded_not_errored(stubbed_cast, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY")   # Pat loses his key
+    orchestrator = Orchestrator()
+    assert "pat" not in orchestrator.agents
+    assert orchestrator.excluded_cast == ["pat"]
+    responses = asyncio.run(orchestrator.process_user_input("Topic"))
+    assert all(r.agent_name.lower() != "pat" for r in responses)
+    assert len(responses) > 0              # the show went on
+
+
+def test_all_keyless_cast_raises(stubbed_cast, monkeypatch):
+    for k in ["XAI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY"]:
+        monkeypatch.delenv(k)
+    with pytest.raises(ValueError, match="No usable speakers"):
+        Orchestrator()
+
+
+def test_speaker_retired_after_consecutive_failures(stubbed_cast):
+    import orchestra_core.agents.base as agent_base
+
+    class FlakyStub(StubProvider):
+        async def generate_stream(self, system_prompt, messages):
+            if self._persona(system_prompt) == "pat":
+                raise ConnectionError("provider unreachable")
+            yield await self.generate(system_prompt, messages)
+
+    agent_base.get_provider = lambda config: FlakyStub(config)
+    orchestrator = Orchestrator()
+    engine = orchestrator.engine
+
+    async def run_and_collect(text):
+        return [e async for e in engine.run_stream(text)]
+
+    events1 = asyncio.run(run_and_collect("Topic one"))
+    events2 = asyncio.run(run_and_collect("Topic two"))
+    removed = [e for e in events1 + events2 if e.get("type") == "agent_removed"]
+    assert len(removed) == 1 and removed[0]["agent_name"] == "Pat"
+    assert "pat" in engine.inactive
+
+    # After retirement Pat gets no more turns and the show still completes
+    events3 = asyncio.run(run_and_collect("Topic three"))
+    speakers3 = {e["agent_name"].lower() for e in events3 if e.get("type") == "done"}
+    assert "pat" not in speakers3 and len(speakers3) >= 3
+    assert any(e.get("type") == "all_done" for e in events3)
+
+
+def test_provider_override_swaps_backend(stubbed_cast, tmp_path):
+    from orchestra_core.session import SessionStore
+    store = SessionStore(chats_dir=tmp_path)
+    store.set_provider_override("pat", "http://localhost:11434/v1", "llama3.3", "")
+    session = store.create()
+    cfg = session.orchestrator.agents["pat"].config.model
+    assert cfg.provider == "openai_compatible"
+    assert cfg.base_url == "http://localhost:11434/v1"
+    assert cfg.model_name == "llama3.3"
+    # other personas untouched
+    assert session.orchestrator.agents["elena"].config.model.provider == "anthropic"
+    store.clear_provider_override("pat")
+    fresh = store.create()
+    assert fresh.orchestrator.agents["pat"].config.model.provider == "openai"

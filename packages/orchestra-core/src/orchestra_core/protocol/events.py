@@ -106,6 +106,14 @@ class AgentErrorEvent(_Event):
     message: str
 
 
+class AgentRemovedEvent(_Event):
+    """A speaker was retired mid-show (provider unreachable after retries)."""
+    type: Literal["agent_removed"] = "agent_removed"
+    agent_id: str
+    agent_name: str = ""
+    reason: str = ""
+
+
 class PhaseChangedEvent(_Event):
     type: Literal["phase_changed"] = "phase_changed"
     phase: str
@@ -131,6 +139,7 @@ Event = Annotated[
         ContentChunkEvent,
         AgentDoneEvent,
         AgentErrorEvent,
+        AgentRemovedEvent,
         PhaseChangedEvent,
         DoneEvent,
         ErrorEvent,
