@@ -148,10 +148,18 @@ You are the meta-layer. You don't just pick the next speaker — you sculpt the 
         current_input: str,
         speaker: str,
         agent_responses: Dict[str, AgentResponse],
+        record_memory: bool = True,
     ) -> dict:
-        """Generate a routing decision using the full unified engine."""
+        """Generate a routing decision using the full unified engine.
+
+        With record_memory=False the director call leaves no trace in Alex's
+        conversation memory — required when routing runs *alongside* his spoken
+        framing turn, otherwise phantom "who goes next" turns pollute multi-turn
+        context.
+        """
         self.turn_count += 1
-        self.add_to_memory("user", current_input, speaker)
+        if record_memory:
+            self.add_to_memory("user", current_input, speaker)
         self._update_history(speaker, agent_responses)
 
         # Build rich context
@@ -196,13 +204,14 @@ Make the call. Who goes next? Set them up."""
             return self._smart_fallback()
 
         routing = self._parse_routing_response(raw_response)
-        
+
         # Track decision
         self.recent_routes.append(routing["route_to"])
         if len(self.recent_routes) > 10:
             self.recent_routes.pop(0)
-            
-        self.add_to_memory("assistant", routing["content"])
+
+        if record_memory:
+            self.add_to_memory("assistant", routing["content"])
         return routing
 
     def _update_history(self, speaker: str, responses: Dict[str, AgentResponse]):

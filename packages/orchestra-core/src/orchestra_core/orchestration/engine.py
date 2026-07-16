@@ -63,49 +63,82 @@ class ScenarioEngine:
         for agent in self.agents.values():
             agent.add_to_memory("user", user_input, "Guest")
 
-        background_tasks = self._start_background_tasks(user_input)
+        background_tasks: dict[int, asyncio.Task] = {}
+        bg_steps = {i: s for i, s in enumerate(self.scenario.steps) if s.background}
 
-        prev_content = user_input
-        prev_speaker = "Guest"
-        moderator = self.scenario.moderator
+        def start_pending_background(current_idx: int):
+            """Start a background step's task when the step before it begins.
 
-        for idx, step in enumerate(self.scenario.steps):
-            self._set_phase(step.phase)
-            yield {"type": "phase", "phase": step.phase}
+            This keeps the old orchestrator's timing: the background agent's
+            memory includes every turn broadcast before its task starts (e.g.
+            Leo sees Alex's framing and the opener before searching).
+            """
+            for j, s in bg_steps.items():
+                if j in background_tasks or s.speaker not in self.agents:
+                    continue
+                if j == 0 or j - 1 == current_idx or j == current_idx:
+                    prompt = s.prompt.format(
+                        user_input=user_input, previous_content="",
+                        previous_speaker="Guest",
+                    )
+                    background_tasks[j] = asyncio.create_task(
+                        self._background_response(s.speaker, prompt, s.context_override)
+                    )
 
-            if step.background:
-                async for event in self._join_background(background_tasks.get(idx), step):
-                    yield event
-                continue
+        self._last_responses: dict[str, AgentResponse] = {}
 
-            prompt = step.prompt.format(
-                user_input=user_input,
-                previous_content=prev_content,
-                previous_speaker=prev_speaker,
-            )
-            said_by = self._resolve_said_by(step, prev_speaker)
-            speakers = await self._resolve_speakers(step, user_input, prev_content)
+        try:
+            prev_content = user_input
+            prev_speaker = "Guest"
 
-            if step.parallel and len(speakers) > 1:
-                async for event in self._speak_parallel(speakers, prompt, said_by):
-                    yield event
-                if speakers:
-                    prev_speaker = speakers[-1].capitalize()
-            else:
-                for name in speakers:
-                    content = ""
-                    async for event in self._speak_stream(
-                        name, prompt, said_by, step.context_override
-                    ):
+            for idx, step in enumerate(self.scenario.steps):
+                start_pending_background(idx)
+                self._set_phase(step.phase)
+                yield {"type": "phase", "phase": step.phase}
+
+                if step.background:
+                    async for event in self._join_background(background_tasks.get(idx), step):
+                        yield event
+                    continue
+
+                prompt = step.prompt.format(
+                    user_input=user_input,
+                    previous_content=prev_content,
+                    previous_speaker=prev_speaker,
+                )
+                said_by = self._resolve_said_by(step, prev_speaker)
+                speakers = await self._resolve_speakers(step, user_input, prev_content)
+
+                if step.parallel and len(speakers) > 1:
+                    last_done = None
+                    async for event in self._speak_parallel(speakers, prompt, said_by):
                         yield event
                         if event.get("type") == "done":
-                            content = event.get("full_content", "")
-                    prev_content, prev_speaker = content, name.capitalize()
+                            last_done = event
+                    if last_done:
+                        prev_content = last_done.get("full_content", prev_content)
+                        prev_speaker = last_done.get("agent_name", prev_speaker).capitalize()
+                else:
+                    for name in speakers:
+                        content = ""
+                        async for event in self._speak_stream(
+                            name, prompt, said_by, step.context_override
+                        ):
+                            yield event
+                            if event.get("type") == "done":
+                                content = event.get("full_content", "")
+                        prev_content, prev_speaker = content, name.capitalize()
 
-        self.state.phase = Phase.IDLE
-        self.state.exchanges_in_heat = 0
-        yield {"type": "all_done"}
-        logger.info(f"[{self.scenario.name}] run complete")
+            self.state.phase = Phase.IDLE
+            self.state.exchanges_in_heat = 0
+            yield {"type": "all_done"}
+            logger.info(f"[{self.scenario.name}] run complete")
+        finally:
+            # Client disconnected mid-run (or error): stop paying for orphaned
+            # background work.
+            for task in background_tasks.values():
+                if not task.done():
+                    task.cancel()
 
     def clear(self):
         for agent in self.agents.values():
@@ -121,12 +154,19 @@ class ScenarioEngine:
         moderator = self.scenario.moderator
 
         if directive == "@routed":
-            candidates = step.candidates or [
-                n for n in cast if n != moderator and n in self.agents
+            candidates = [
+                n for n in (step.candidates or cast)
+                if n != moderator and n in self.agents
             ]
+            if not candidates:
+                logger.warning(
+                    f"[{self.scenario.name}] @routed step has no available candidates; skipping"
+                )
+                return []
             mod_agent = self.agents.get(moderator) if moderator else None
             chosen = await self.routing.choose(
-                user_input, prev_content, candidates, moderator=mod_agent
+                user_input, prev_content, candidates,
+                moderator=mod_agent, responses=self._last_responses,
             )
             self.state.opener = chosen
             logger.debug(f"Opener: {chosen}")
@@ -144,7 +184,13 @@ class ScenarioEngine:
                     return [name]
             return [priority[0]] if priority else []
 
-        return [directive] if directive in self.agents else []
+        if directive not in self.agents:
+            logger.warning(
+                f"[{self.scenario.name}] step speaker '{directive}' is not in the "
+                f"cast ({sorted(self.agents)}); skipping step"
+            )
+            return []
+        return [directive]
 
     def _resolve_said_by(self, step: Step, prev_speaker: str) -> str:
         if step.said_by == "guest":
@@ -187,35 +233,30 @@ class ScenarioEngine:
 
         tasks = [asyncio.create_task(pump(n)) for n in speakers]
 
-        while active:
-            try:
-                agent_name, event = await asyncio.wait_for(queue.get(), timeout=30.0)
-            except asyncio.TimeoutError:
-                logger.warning("Parallel phase timeout - some agents may not have responded")
-                break
-            yield event
-            if event.get("type") == "done":
-                self._finish_turn(agent_name, event.get("full_content", ""))
-                self.state.exchanges_in_heat += 1
-                active.discard(agent_name)
-            elif event.get("type") == "error":
-                active.discard(agent_name)
-
-        await asyncio.gather(*tasks, return_exceptions=True)
+        try:
+            while active:
+                try:
+                    agent_name, event = await asyncio.wait_for(queue.get(), timeout=30.0)
+                except asyncio.TimeoutError:
+                    logger.warning("Parallel phase timeout - some agents may not have responded")
+                    break
+                yield event
+                if event.get("type") == "done":
+                    self._finish_turn(agent_name, event.get("full_content", ""))
+                    self.state.exchanges_in_heat += 1
+                    active.discard(agent_name)
+                elif event.get("type") == "error":
+                    active.discard(agent_name)
+        finally:
+            # Covers timeout break AND early generator close: never gather on a
+            # stalled pump without cancelling it first (that hangs forever), and
+            # never leave pumps streaming after the client is gone.
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     # --------------------------------------------------------------- background
-
-    def _start_background_tasks(self, user_input: str) -> dict[int, asyncio.Task]:
-        tasks: dict[int, asyncio.Task] = {}
-        for idx, step in enumerate(self.scenario.steps):
-            if step.background and step.speaker in self.agents:
-                prompt = step.prompt.format(
-                    user_input=user_input, previous_content="", previous_speaker="Guest",
-                )
-                tasks[idx] = asyncio.create_task(
-                    self._background_response(step.speaker, prompt, step.context_override)
-                )
-        return tasks
 
     async def _background_response(self, name, prompt, context_override):
         try:
@@ -240,9 +281,10 @@ class ScenarioEngine:
             return
 
         name = step.speaker
-        if response.thinking:
-            yield {"type": "thinking", "data": response.thinking,
-                   "agent_name": response.agent_name, "agent_role": response.agent_role}
+        # Always lead with a thinking event (possibly empty): clients create the
+        # agent's message row on it — content before it would be dropped.
+        yield {"type": "thinking", "data": response.thinking or "",
+               "agent_name": response.agent_name, "agent_role": response.agent_role}
         yield {"type": "content_chunk", "data": response.content,
                "agent_name": response.agent_name}
         yield {"type": "metadata", "agent_name": response.agent_name,

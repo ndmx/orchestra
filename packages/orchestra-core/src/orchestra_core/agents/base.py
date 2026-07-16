@@ -172,6 +172,13 @@ class Agent:
             ):
                 for kind, text in parser.feed(chunk):
                     if kind == "thinking":
+                        if started:
+                            # Content arrived before thinking (content-first
+                            # envelope): a start event was already synthesized.
+                            # Emitting a second thinking event would create a
+                            # duplicate agent bubble client-side; the text still
+                            # reaches clients via the final done event.
+                            continue
                         started = True
                         yield {
                             "type": "thinking",

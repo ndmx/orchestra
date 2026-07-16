@@ -46,6 +46,8 @@ class StubProvider:
                "content": "Elena, take it.", "route_to": "elena",
                "energy": "medium", "move": "react"}
 
+    last_messages: dict = {}  # persona -> messages list at call time (reset per test)
+
     async def generate(self, system_prompt, messages, temperature=None):
         name = self._persona(system_prompt)
         last = messages[-1]["content"] if messages else ""
@@ -53,6 +55,7 @@ class StubProvider:
             StubProvider.calls.append("alex:routing")
             return json.dumps(self.ROUTING)
         StubProvider.calls.append(name)
+        StubProvider.last_messages[name] = [dict(m) for m in messages]
         return json.dumps(SCRIPTS.get(name, SCRIPTS["alex"]))
 
     async def generate_stream(self, system_prompt, messages, temperature=None):
@@ -70,4 +73,5 @@ def stubbed_cast(monkeypatch):
     import orchestra_core.agents.base as agent_base
     monkeypatch.setattr(agent_base, "get_provider", lambda config: StubProvider(config))
     StubProvider.calls = []
+    StubProvider.last_messages = {}
     return StubProvider

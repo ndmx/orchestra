@@ -39,6 +39,8 @@ class KeywordRouting:
 
     async def choose(self, user_input, moderator_content, candidates,
                      moderator=None, responses=None) -> str:
+        if not candidates:
+            raise ValueError("Routing called with no candidates")
         content_lower = (moderator_content or "").lower()
         for name, hints in self.NAME_HINTS.items():
             if name in candidates and any(w in content_lower for w in hints):
@@ -66,10 +68,13 @@ class LlmRouting:
 
     async def choose(self, user_input, moderator_content, candidates,
                      moderator=None, responses=None) -> str:
+        if not candidates:
+            raise ValueError("Routing called with no candidates")
         if moderator is not None and hasattr(moderator, "generate_routing"):
             try:
                 routing = await moderator.generate_routing(
-                    user_input, "Guest", responses or {}
+                    user_input, "Guest", responses or {},
+                    record_memory=False,  # director call, not an on-air turn
                 )
                 route_to = (routing.get("route_to") or "").lower()
                 if route_to in candidates:

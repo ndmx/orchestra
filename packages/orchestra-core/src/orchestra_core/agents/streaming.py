@@ -6,6 +6,11 @@ which used to force full buffering before anything reached the user (then a fake
 word-by-word replay). This parser extracts the `thinking` and `content` string values
 *while the envelope is still streaming*, so content reaches clients at real provider
 speed. The full buffer is still parsed at the end for authoritative metadata.
+
+Known limitations (accepted): malformed JSON (an unescaped quote inside `thinking`)
+or duplicate `content` keys can stream transiently-wrong text. Both self-correct at
+turn end — clients replace displayed text with the authoritative `full_content`
+carried by the done event.
 """
 
 import re
@@ -39,6 +44,7 @@ class EnvelopeStreamParser:
         self._content_seen = False
         self._decode_pos = 0
         self._escape_buf = ""
+        self._pending_high_surrogate: str = ""
 
     def feed(self, chunk: str) -> list[tuple[str, str]]:
         events: list[tuple[str, str]] = []
@@ -75,13 +81,11 @@ class EnvelopeStreamParser:
             if buf:
                 buf += ch
                 if len(buf) == 2 and buf[1] != "u":
+                    self._flush_surrogate(out)
                     out.append(_ESCAPES.get(buf[1], buf[1]))
                     buf = ""
                 elif buf.startswith("\\u") and len(buf) == 6:
-                    try:
-                        out.append(chr(int(buf[2:], 16)))
-                    except ValueError:
-                        out.append(buf)
+                    self._emit_unicode(out, buf)
                     buf = ""
                 i += 1
                 continue
@@ -89,6 +93,7 @@ class EnvelopeStreamParser:
                 buf = "\\"
                 i += 1
                 continue
+            self._flush_surrogate(out)
             if ch == '"':
                 self.content_done = True
                 i += 1
@@ -99,3 +104,38 @@ class EnvelopeStreamParser:
         self._decode_pos = i
         self._escape_buf = buf
         return "".join(out)
+
+    def _emit_unicode(self, out: list[str], buf: str) -> None:
+        """Decode a complete \\uXXXX escape, pairing UTF-16 surrogates.
+
+        Lone surrogates are invalid UTF-8 and crash WebSocket JSON encoding, so a
+        high surrogate is held until its low partner arrives (possibly in a later
+        chunk); an unpaired one degrades to U+FFFD.
+        """
+        try:
+            code = int(buf[2:], 16)
+        except ValueError:
+            self._flush_surrogate(out)
+            out.append(buf)
+            return
+
+        if 0xD800 <= code <= 0xDBFF:            # high surrogate: hold for partner
+            self._flush_surrogate(out)
+            self._pending_high_surrogate = buf
+            return
+        if 0xDC00 <= code <= 0xDFFF:            # low surrogate
+            if self._pending_high_surrogate:
+                high = int(self._pending_high_surrogate[2:], 16)
+                out.append(chr(0x10000 + ((high - 0xD800) << 10) + (code - 0xDC00)))
+                self._pending_high_surrogate = ""
+            else:
+                out.append("�")
+            return
+        self._flush_surrogate(out)
+        out.append(chr(code))
+
+    def _flush_surrogate(self, out: list[str]) -> None:
+        """An unpaired high surrogate can't be emitted as-is; degrade to U+FFFD."""
+        if self._pending_high_surrogate:
+            out.append("�")
+            self._pending_high_surrogate = ""

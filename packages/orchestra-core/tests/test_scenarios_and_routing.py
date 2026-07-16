@@ -109,3 +109,77 @@ def test_agent_stream_has_no_replay_delay(stubbed_cast):
     done = events[-1]
     assert done["full_content"] == "You're all missing the human angle entirely."
     assert done["signal"] == "spike"
+
+
+# --- cross-review regression tests (grok-4.5 + gpt-5.5 findings) ---
+
+def test_routing_leaves_alex_memory_clean(stubbed_cast):
+    """The director call must not write phantom turns into Alex's memory."""
+    orchestrator = Orchestrator()
+    asyncio.run(orchestrator.process_user_input("What about remote work?"))
+    alex_memory = orchestrator.agents["alex"].conversation_memory
+    assistant_turns = [m["content"] for m in alex_memory if m["role"] == "assistant"]
+    assert all("take it" not in c for c in assistant_turns), assistant_turns
+    assert "alex:routing" in StubProvider.calls  # routing DID run
+
+
+def test_background_agent_sees_earlier_turns(stubbed_cast):
+    """Leo's search must start after Alex frames (old orchestrator timing)."""
+    orchestrator = Orchestrator()
+    asyncio.run(orchestrator.process_user_input("Topic"))
+    leo_messages = StubProvider.last_messages.get("leo", [])
+    assert any("[ALEX]" in m["content"] for m in leo_messages), (
+        "Leo's context lacks Alex's framing - background task started too early"
+    )
+
+
+def test_content_first_envelope_single_start(stubbed_cast):
+    """content-before-thinking JSON must not produce two agent-start events."""
+    from orchestra_core import get_agent_configs
+    from orchestra_core.agents import Agent
+    import orchestra_core.agents.base as agent_base
+
+    envelope = '{"content": "Body first", "thinking": "late thought", "signal": "none"}'
+
+    class ContentFirstStub(StubProvider):
+        async def generate_stream(self, system_prompt, messages, temperature=None):
+            for i in range(0, len(envelope), 9):
+                yield envelope[i:i + 9]
+
+    agent_base.get_provider = lambda config: ContentFirstStub(config)
+    agent = Agent(get_agent_configs()["pat"])
+
+    async def collect():
+        return [e async for e in agent.generate_response_stream("go")]
+
+    events = asyncio.run(collect())
+    thinking_events = [e for e in events if e["type"] == "thinking"]
+    assert len(thinking_events) == 1              # one start, no duplicate bubble
+    deltas = "".join(e["data"] for e in events if e["type"] == "content_chunk")
+    assert deltas == "Body first"
+    assert events[-1]["thinking"] == "late thought"  # still delivered via done
+
+
+def test_surrogate_pairs_decode_across_chunks():
+    """\\uD83D\\uDE00 split across chunks must yield a real emoji, never a lone
+    surrogate (lone surrogates crash WebSocket JSON encoding)."""
+    envelope = '{"content": "hi \\ud83d\\ude00 there"}'
+    parser = EnvelopeStreamParser()
+    out = ""
+    for i in range(0, len(envelope), 5):
+        for kind, text in parser.feed(envelope[i:i + 5]):
+            if kind == "content":
+                out += text
+    assert out == "hi \U0001F600 there"
+    out.encode("utf-8")  # must not raise
+
+
+def test_lone_high_surrogate_degrades_safely():
+    envelope = '{"content": "bad \\ud83d end"}'
+    parser = EnvelopeStreamParser()
+    out = ""
+    for kind, text in parser.feed(envelope):
+        if kind == "content":
+            out += text
+    assert "�" in out and "\ud83d" not in out
+    out.encode("utf-8")  # must not raise
