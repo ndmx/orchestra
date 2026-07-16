@@ -1,13 +1,14 @@
 'use client'
 
-import { useState, useRef, useEffect, useCallback } from 'react'
+import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Send, RotateCcw, Sparkles, MessageCircle, Plus, Clock, Radio, Zap, Terminal, Mic, Check, ClipboardList, Settings, X, Eye, EyeOff } from 'lucide-react'
+import { Send, RotateCcw, Sparkles, MessageCircle, Plus, Clock, Radio, Zap, Terminal, Mic, Check, ClipboardList, Settings, X, Eye, EyeOff, Users, ChevronDown } from 'lucide-react'
 import AgentSidebar from '@/components/AgentSidebar'
 import ChatMessage from '@/components/ChatMessage'
 import TypingIndicator from '@/components/TypingIndicator'
 import ThemeSwitcher from '@/components/ThemeSwitcher'
 import SettingsModal from '@/components/SettingsModal'
+import type { AgentInfo } from '@/components/SettingsModal'
 import { useWebSocket } from '@/hooks/useWebSocket'
 import type { CastAgent } from '@/hooks/useWebSocket'
 import { useTheme } from '@/contexts/ThemeContext'
@@ -15,7 +16,7 @@ import { useApiKeys } from '@/contexts/ApiKeysContext'
 
 interface Message {
   id: string
-  type: 'user' | 'agent'
+  type: 'user' | 'agent' | 'system'
   agentId?: string
   agentName?: string
   agentRole?: string
@@ -64,9 +65,35 @@ export default function Home() {
   const [showReveal, setShowReveal] = useState(false)
   /** Stays true after first reveal until mode changes (so badges stay unmasked after modal dismiss) */
   const [modelsRevealed, setModelsRevealed] = useState(false)
+  /** Personas from GET /agents (availability + custom_provider flags) */
+  const [agentInfos, setAgentInfos] = useState<AgentInfo[]>([])
+  /**
+   * User-chosen cast filter for WS ?cast=. Empty = default (all available, omit param).
+   * Changing this clears messages and reconnects.
+   */
+  const [selectedSpeakers, setSelectedSpeakers] = useState<string[]>([])
+  /**
+   * Speakers retired mid-session via agent_removed — unchecked in picker without
+   * reconnecting the WS (show continues with remaining cast).
+   */
+  const [sessionDropped, setSessionDropped] = useState<Set<string>>(() => new Set())
   const messagesEndRef = useRef<HTMLDivElement>(null)
 
-  useEffect(() => { fetchChats() }, [])
+  const fetchAgents = useCallback(async () => {
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/agents`)
+      if (!res.ok) return
+      const data: AgentInfo[] = await res.json()
+      setAgentInfos(data)
+    } catch (error) {
+      console.error('Failed to fetch agents:', error)
+    }
+  }, [])
+
+  useEffect(() => {
+    fetchChats()
+    fetchAgents()
+  }, [fetchAgents])
 
   // Sync API keys with backend when they change
   useEffect(() => {
@@ -82,6 +109,8 @@ export default function Home() {
 
         if (response.ok) {
           console.log('API keys synced with backend')
+          // Keys may unlock previously unavailable personas
+          fetchAgents()
         }
       } catch (error) {
         console.error('Failed to sync API keys:', error)
@@ -89,7 +118,7 @@ export default function Home() {
     }
 
     syncApiKeys()
-  }, [apiKeys, hasRequiredKeys])
+  }, [apiKeys, hasRequiredKeys, fetchAgents])
   
   const fetchChats = async () => {
     try {
@@ -135,6 +164,28 @@ export default function Home() {
         agentRole: data.agent_role, content: data.content, thinking: data.thinking || '', signal: data.signal, timestamp: data.timestamp,
       }])
       setTimeout(() => setActiveAgent(null), 500)
+    } else if (data.type === 'agent_removed') {
+      const name = data.agent_name || data.agent_id || 'A speaker'
+      const reason = (data.reason as string | undefined) || ''
+      const reasonHint =
+        !reason || /connection|provider|key|lost|unreachable/i.test(reason)
+          ? 'connection lost'
+          : reason
+      setSessionDropped((prev) => {
+        const next = new Set(prev)
+        if (data.agent_id) next.add(data.agent_id)
+        return next
+      })
+      setActiveAgent((prev) => (prev === data.agent_id ? null : prev))
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `system-removed-${data.agent_id}-${Date.now()}`,
+          type: 'system',
+          content: `${name} left the panel — ${reasonHint}`,
+          timestamp: new Date().toISOString(),
+        },
+      ])
     } else if (data.type === 'reveal') {
       setModelsRevealed(true)
       setShowReveal(true)
@@ -144,7 +195,10 @@ export default function Home() {
       console.error('Server error:', data.message); setActiveAgent(null)
     }
   }, [])
-  
+
+  // WS cast filter: only when user has customized selection (omit = full available cast)
+  const wsCast = selectedSpeakers.length > 0 ? selectedSpeakers : undefined
+
   const {
     sendMessage,
     isConnected,
@@ -154,9 +208,20 @@ export default function Home() {
     reveal,
     clearReveal,
     currentPhase,
-  } = useWebSocket({ onMessage: handleWebSocketMessage, scenario: scenarioMode })
+  } = useWebSocket({ onMessage: handleWebSocketMessage, scenario: scenarioMode, cast: wsCast })
 
   useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages])
+
+  const availableSpeakerIds = useMemo(
+    () => agentInfos.filter((a) => a.available).map((a) => a.id),
+    [agentInfos]
+  )
+
+  /** Current picker selection (default: all available), minus mid-session drops */
+  const effectiveSelection = useMemo(() => {
+    const base = selectedSpeakers.length > 0 ? selectedSpeakers : availableSpeakerIds
+    return base.filter((id) => !sessionDropped.has(id))
+  }, [selectedSpeakers, availableSpeakerIds, sessionDropped])
 
   const handleModeChange = (mode: ScenarioMode) => {
     if (mode === scenarioMode) return
@@ -165,7 +230,29 @@ export default function Home() {
     setActiveAgent(null)
     setShowReveal(false)
     setModelsRevealed(false)
+    setSessionDropped(new Set())
     setScenarioMode(mode)
+  }
+
+  const handleSpeakerToggle = (agentId: string) => {
+    const info = agentInfos.find((a) => a.id === agentId)
+    if (info && !info.available) return
+
+    const current = effectiveSelection
+    const isSelected = current.includes(agentId)
+    if (isSelected && current.length <= 1) return // at least one must stay selected
+
+    const next = isSelected
+      ? current.filter((id) => id !== agentId)
+      : [...current, agentId]
+
+    setSessionDropped(new Set())
+    setMessages([])
+    setCurrentChatId(null)
+    setActiveAgent(null)
+    setShowReveal(false)
+    setModelsRevealed(false)
+    setSelectedSpeakers(next)
   }
 
   const handleDismissReveal = () => {
@@ -183,9 +270,42 @@ export default function Home() {
   const handleReset = async () => {
     try {
       await fetch(`${process.env.NEXT_PUBLIC_API_URL}/reset`, { method: 'POST' })
-      setMessages([]); setCurrentChatId(null); setShowReveal(false); await fetchChats()
+      setMessages([])
+      setCurrentChatId(null)
+      setShowReveal(false)
+      setSessionDropped(new Set())
+      await fetchChats()
     } catch (error) { console.error('Reset failed:', error) }
   }
+
+  // Sidebar: prefer live WS cast (reflects mid-session removals); fall back to selection
+  const sidebarAgents = useMemo(() => {
+    if (cast.length > 0) {
+      return cast.map((c) => {
+        const fallback = AGENTS.find((a) => a.id === c.agent_id)
+        return {
+          id: c.agent_id,
+          name: c.name || fallback?.name || c.agent_id,
+          role: c.role || fallback?.role || '',
+          color: c.color || fallback?.color || 'var(--theme-accent)',
+          provider: c.provider,
+          model: c.model,
+        }
+      })
+    }
+    const ids = effectiveSelection.length > 0
+      ? effectiveSelection
+      : AGENTS.map((a) => a.id)
+    return AGENTS.filter((a) => ids.includes(a.id)).map((a) => {
+      const info = agentInfos.find((i) => i.id === a.id)
+      return {
+        ...a,
+        name: info?.name || a.name,
+        role: info?.role || a.role,
+        color: info?.color || a.color,
+      }
+    })
+  }, [cast, effectiveSelection, agentInfos])
 
   const [copiedChat, setCopiedChat] = useState(false)
   
@@ -195,6 +315,8 @@ export default function Home() {
     const chatText = messages.map(msg => {
       if (msg.type === 'user') {
         return `[You]\n${msg.content}`
+      } else if (msg.type === 'system') {
+        return `[System] ${msg.content}`
       } else {
         let text = `[${msg.agentName || 'Agent'} - ${msg.agentRole || ''}]`
         if (msg.thinking) {
@@ -234,7 +356,7 @@ export default function Home() {
   return (
     <div className="flex h-screen bg-[var(--theme-bg)]">
       <AgentSidebar
-        agents={AGENTS}
+        agents={sidebarAgents}
         activeAgent={activeAgent}
         agentActivity={agentActivity}
         blind={showBlindBadges}
@@ -283,6 +405,22 @@ export default function Home() {
                 disabled={isProcessing}
                 theme={theme}
               />
+              {scenarioMode !== 'chat_1on1' && (
+                <SpeakerPicker
+                  agents={agentInfos.length > 0 ? agentInfos : AGENTS.map((a) => ({
+                    id: a.id,
+                    name: a.name,
+                    role: a.role,
+                    color: a.color,
+                    available: true,
+                    custom_provider: false,
+                  }))}
+                  selectedIds={effectiveSelection}
+                  onToggle={handleSpeakerToggle}
+                  disabled={isProcessing}
+                  theme={theme}
+                />
+              )}
               <ConnectionStatus isConnected={isConnected} theme={theme} />
               {messages.length > 0 && (
                 <button
@@ -322,7 +460,7 @@ export default function Home() {
                 {theme === 'mission-control' ? 'MESSAGES:' : 'PACKETS:'} <span className="text-[var(--theme-accent)]">{messages.length}</span>
               </span>
               <span className="text-[var(--theme-text-dim)]">
-                {theme === 'mission-control' ? 'AGENTS:' : 'NODES:'} <span className="text-[var(--theme-accent)]">{AGENTS.length}</span>
+                {theme === 'mission-control' ? 'AGENTS:' : 'NODES:'} <span className="text-[var(--theme-accent)]">{sidebarAgents.length}</span>
               </span>
               {isProcessing && (
                 <motion.span className="text-[var(--theme-accent)] flex items-center gap-2" animate={{ opacity: [1, 0.3, 1] }} transition={{ duration: 0.5, repeat: Infinity }}>
@@ -437,7 +575,11 @@ export default function Home() {
       </div>
       
       <ThemeSwitcher />
-      <SettingsModal isOpen={showSettings} onClose={() => setShowSettings(false)} />
+      <SettingsModal
+        isOpen={showSettings}
+        onClose={() => setShowSettings(false)}
+        onAgentsChanged={fetchAgents}
+      />
 
       {/* The Reveal modal */}
       <AnimatePresence>
@@ -518,6 +660,143 @@ function ModeSelector({
           </button>
         )
       })}
+    </div>
+  )
+}
+
+function SpeakerPicker({
+  agents,
+  selectedIds,
+  onToggle,
+  disabled,
+  theme,
+}: {
+  agents: AgentInfo[]
+  selectedIds: string[]
+  onToggle: (id: string) => void
+  disabled?: boolean
+  theme: string
+}) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onDoc = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpen(false)
+      }
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', onDoc)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDoc)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  const selectedCount = selectedIds.length
+  const label =
+    theme === 'mission-control' || theme === 'cyberpunk'
+      ? `SPEAKERS ${selectedCount}`
+      : `Speakers (${selectedCount})`
+
+  return (
+    <div className="relative" ref={rootRef}>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => setOpen((v) => !v)}
+        className="flex items-center gap-1.5 px-2.5 py-1.5 text-[10px] font-medium rounded-full bg-[var(--theme-card)] border border-[var(--theme-border)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors hover:border-[var(--theme-accent)]"
+        style={{
+          borderRadius: theme === 'cyberpunk' ? 0 : 9999,
+          letterSpacing: theme === 'mission-control' || theme === 'cyberpunk' ? '0.06em' : 'normal',
+          textTransform: theme === 'mission-control' || theme === 'cyberpunk' ? 'uppercase' : 'none',
+          fontFamily: theme === 'mission-control' || theme === 'cyberpunk' ? 'var(--font-mono)' : 'inherit',
+          color: 'var(--theme-text-dim)',
+        }}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        title="Select speakers"
+      >
+        <Users className="w-3.5 h-3.5" />
+        <span>{label}</span>
+        <ChevronDown
+          className={`w-3 h-3 transition-transform ${open ? 'rotate-180' : ''}`}
+        />
+      </button>
+
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            initial={{ opacity: 0, y: -6, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -4, scale: 0.98 }}
+            transition={{ duration: 0.15 }}
+            className="absolute right-0 top-full mt-2 z-40 w-56 theme-panel border border-[var(--theme-border)] shadow-xl p-2"
+            style={{
+              borderRadius: theme === 'cyberpunk' ? 0 : 'var(--border-radius, 8px)',
+            }}
+            role="listbox"
+            aria-label="Speaker selection"
+          >
+            <p className="px-2 py-1 text-[9px] font-mono uppercase tracking-wider text-[var(--theme-text-dim)]">
+              Cast
+            </p>
+            <ul className="space-y-0.5">
+              {agents.map((agent) => {
+                const checked = selectedIds.includes(agent.id)
+                const unavailable = !agent.available
+                const onlyOne = checked && selectedIds.length <= 1
+                return (
+                  <li key={agent.id}>
+                    <label
+                      className={`flex items-center gap-2 px-2 py-1.5 rounded-sm cursor-pointer transition-colors ${
+                        unavailable
+                          ? 'opacity-45 cursor-not-allowed'
+                          : 'hover:bg-[var(--theme-card)]'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        className="rounded border-[var(--theme-border)] accent-[var(--theme-accent)]"
+                        checked={checked}
+                        disabled={disabled || unavailable || onlyOne}
+                        onChange={() => onToggle(agent.id)}
+                      />
+                      <span
+                        className="w-2 h-2 rounded-full flex-shrink-0"
+                        style={{ backgroundColor: agent.color || 'var(--theme-accent)' }}
+                      />
+                      <span className="flex-1 min-w-0">
+                        <span className="block text-xs text-[var(--theme-text)] truncate">
+                          {agent.name}
+                        </span>
+                        {unavailable && (
+                          <span className="block text-[9px] font-mono text-[var(--theme-text-dim)]">
+                            no key
+                          </span>
+                        )}
+                      </span>
+                      {agent.custom_provider && !unavailable && (
+                        <span className="text-[8px] font-mono text-[var(--theme-accent)] uppercase">
+                          custom
+                        </span>
+                      )}
+                    </label>
+                  </li>
+                )
+              })}
+            </ul>
+            <p className="px-2 pt-1.5 pb-0.5 text-[9px] text-[var(--theme-text-dim)]">
+              At least one speaker required
+            </p>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   )
 }

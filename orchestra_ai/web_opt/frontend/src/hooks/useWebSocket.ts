@@ -32,6 +32,8 @@ interface WebSocketOptions {
   onDisconnect?: () => void
   /** Scenario name: podcast_panel | blind_panel | chat_1on1 */
   scenario?: string
+  /** Optional cast filter — agent ids to include. Omitted/empty = full available cast. */
+  cast?: string[]
 }
 
 export function useWebSocket(options: WebSocketOptions) {
@@ -50,12 +52,14 @@ export function useWebSocket(options: WebSocketOptions) {
   const isConnectingRef = useRef(false)
   const optionsRef = useRef(options)
   const scenarioRef = useRef(options.scenario || 'podcast_panel')
+  const castRef = useRef<string[]>(options.cast || [])
   const sessionIdRef = useRef<string | null>(null)
-  // When true, close is intentional (scenario change / unmount) — skip auto-reconnect
+  // When true, close is intentional (scenario/cast change / unmount) — skip auto-reconnect
   const intentionalCloseRef = useRef(false)
 
   optionsRef.current = options
   scenarioRef.current = options.scenario || 'podcast_panel'
+  castRef.current = options.cast || []
 
   const resetActivity = useCallback(() => {
     setAgentActivity({})
@@ -102,6 +106,9 @@ export function useWebSocket(options: WebSocketOptions) {
     params.set('scenario', scenarioRef.current)
     if (sessionIdRef.current) {
       params.set('session_id', sessionIdRef.current)
+    }
+    if (castRef.current.length > 0) {
+      params.set('cast', castRef.current.join(','))
     }
 
     const wsUrl = `${process.env.NEXT_PUBLIC_WS_URL}/ws/chat?${params.toString()}`
@@ -174,6 +181,18 @@ export function useWebSocket(options: WebSocketOptions) {
             // Merge provider/model into cast for badges after reveal
             if (Array.isArray(data.agents)) {
               setCast(data.agents)
+            }
+          } else if (data.type === 'agent_removed') {
+            // Mid-session retirement — drop from sidebar cast; show continues
+            const removedId = data.agent_id as string | undefined
+            if (removedId) {
+              setCast((prev) => prev.filter((a) => a.agent_id !== removedId))
+              setAgentActivity((prev) => {
+                if (!(removedId in prev)) return prev
+                const next = { ...prev }
+                delete next[removedId]
+                return next
+              })
             }
           } else if (data.type === 'phase_changed') {
             setCurrentPhase(data.phase ?? null)
@@ -248,10 +267,11 @@ export function useWebSocket(options: WebSocketOptions) {
     }
   }, [])
 
-  // Initial connect + reconnect when scenario changes
+  // Initial connect + reconnect when scenario or cast filter changes
   const requestedScenario = options.scenario || 'podcast_panel'
+  const requestedCastKey = (options.cast || []).slice().sort().join(',')
   useEffect(() => {
-    // Reset session-scoped state on scenario switch
+    // Reset session-scoped state on scenario / cast switch
     setCast([])
     setBlind(false)
     setReveal(null)
@@ -268,7 +288,7 @@ export function useWebSocket(options: WebSocketOptions) {
       clearTimeout(timer)
       disconnect()
     }
-  }, [requestedScenario, connect, disconnect, resetActivity])
+  }, [requestedScenario, requestedCastKey, connect, disconnect, resetActivity])
 
   const clearReveal = useCallback(() => {
     setReveal(null)

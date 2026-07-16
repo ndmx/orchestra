@@ -1,17 +1,37 @@
 'use client'
 
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { X, Key, Upload, Download, Eye, EyeOff, Check, AlertCircle, FileText } from 'lucide-react'
+import {
+  X, Key, Upload, Download, Eye, EyeOff, Check, AlertCircle, FileText,
+  Server, Trash2, Plus,
+} from 'lucide-react'
 import { useApiKeys } from '@/contexts/ApiKeysContext'
 import { useTheme } from '@/contexts/ThemeContext'
+
+export interface AgentInfo {
+  id: string
+  name: string
+  role: string
+  color: string
+  available: boolean
+  custom_provider: boolean
+}
+
+export interface ProviderOverrideInfo {
+  agent_id: string
+  base_url: string
+  model_name: string
+}
 
 interface SettingsModalProps {
   isOpen: boolean
   onClose: () => void
+  /** Called after provider override save/remove so parent can re-fetch agents */
+  onAgentsChanged?: () => void
 }
 
-export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
+export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: SettingsModalProps) {
   const { apiKeys, updateApiKeys, clearApiKeys, loadFromEnv } = useApiKeys()
   const { theme } = useTheme()
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -20,6 +40,18 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const [showKeys, setShowKeys] = useState<Record<string, boolean>>({})
   const [saveSuccess, setSaveSuccess] = useState(false)
   const [uploadSuccess, setUploadSuccess] = useState(false)
+
+  // Custom provider form state
+  const [personas, setPersonas] = useState<AgentInfo[]>([])
+  const [overrides, setOverrides] = useState<ProviderOverrideInfo[]>([])
+  const [providerAgentId, setProviderAgentId] = useState('')
+  const [providerBaseUrl, setProviderBaseUrl] = useState('')
+  const [providerModel, setProviderModel] = useState('')
+  const [providerApiKey, setProviderApiKey] = useState('')
+  const [showProviderKey, setShowProviderKey] = useState(false)
+  const [providerSaving, setProviderSaving] = useState(false)
+  const [providerError, setProviderError] = useState<string | null>(null)
+  const [providerSuccess, setProviderSuccess] = useState<string | null>(null)
 
   const providers = [
     {
@@ -58,6 +90,36 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
       color: '#FF6B6B',
     },
   ]
+
+  const fetchAgents = useCallback(async () => {
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/agents`)
+      if (!res.ok) return
+      const data: AgentInfo[] = await res.json()
+      setPersonas(data)
+      // Keep known override details; drop ones no longer custom; add stubs for new customs
+      setOverrides((prev) => {
+        const byId = Object.fromEntries(prev.map((o) => [o.agent_id, o]))
+        return data
+          .filter((a) => a.custom_provider)
+          .map((a) => byId[a.id] || { agent_id: a.id, base_url: '', model_name: '' })
+      })
+      if (data.length > 0) {
+        setProviderAgentId((curr) => curr || data[0].id)
+      }
+    } catch (error) {
+      console.error('Failed to fetch agents for providers:', error)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (isOpen) {
+      setLocalKeys(apiKeys)
+      fetchAgents()
+      setProviderError(null)
+      setProviderSuccess(null)
+    }
+  }, [isOpen, apiKeys, fetchAgents])
 
   const handleSave = () => {
     updateApiKeys(localKeys)
@@ -134,6 +196,78 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
     a.click()
     URL.revokeObjectURL(url)
   }
+
+  const handleSaveProvider = async () => {
+    if (!providerAgentId || !providerBaseUrl.trim() || !providerModel.trim()) {
+      setProviderError('Persona, base URL, and model are required')
+      return
+    }
+    setProviderSaving(true)
+    setProviderError(null)
+    setProviderSuccess(null)
+    try {
+      const body: Record<string, string> = {
+        agent_id: providerAgentId,
+        base_url: providerBaseUrl.trim(),
+        model_name: providerModel.trim(),
+      }
+      if (providerApiKey.trim()) {
+        body.api_key = providerApiKey.trim()
+      }
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/providers`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      if (!res.ok) {
+        const err = await res.text()
+        throw new Error(err || `HTTP ${res.status}`)
+      }
+      setOverrides((prev) => {
+        const rest = prev.filter((o) => o.agent_id !== providerAgentId)
+        return [
+          ...rest,
+          {
+            agent_id: providerAgentId,
+            base_url: providerBaseUrl.trim(),
+            model_name: providerModel.trim(),
+          },
+        ]
+      })
+      setProviderApiKey('')
+      setProviderSuccess('Provider override saved')
+      setTimeout(() => setProviderSuccess(null), 2500)
+      await fetchAgents()
+      onAgentsChanged?.()
+    } catch (error) {
+      console.error('Failed to save provider override:', error)
+      setProviderError(error instanceof Error ? error.message : 'Failed to save override')
+    } finally {
+      setProviderSaving(false)
+    }
+  }
+
+  const handleRemoveProvider = async (agentId: string) => {
+    setProviderError(null)
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/providers/${agentId}`, {
+        method: 'DELETE',
+      })
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`)
+      }
+      setOverrides((prev) => prev.filter((o) => o.agent_id !== agentId))
+      await fetchAgents()
+      onAgentsChanged?.()
+    } catch (error) {
+      console.error('Failed to remove provider override:', error)
+      setProviderError(error instanceof Error ? error.message : 'Failed to remove override')
+    }
+  }
+
+  const personaName = (id: string) =>
+    personas.find((p) => p.id === id)?.name ||
+    id.charAt(0).toUpperCase() + id.slice(1)
 
   const hasAnyKeys = Object.values(localKeys).some(v => v)
 
@@ -319,6 +453,150 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                   </div>
                 </div>
               ))}
+            </div>
+
+            {/* Custom providers */}
+            <div className="space-y-4 pt-2 border-t border-[var(--theme-border)]">
+              <div className="flex items-start gap-2">
+                <Server className="w-4 h-4 text-[var(--theme-accent)] mt-0.5 flex-shrink-0" />
+                <div>
+                  <h3
+                    className="text-sm font-semibold text-[var(--theme-text)]"
+                    style={{
+                      textTransform:
+                        theme === 'mission-control' || theme === 'cyberpunk' ? 'uppercase' : 'none',
+                      letterSpacing:
+                        theme === 'mission-control' || theme === 'cyberpunk' ? '0.08em' : 'normal',
+                    }}
+                  >
+                    Custom providers
+                  </h3>
+                  <p className="text-[11px] text-[var(--theme-text-dim)] mt-1 leading-relaxed">
+                    Any OpenAI-compatible endpoint: OpenRouter, Ollama (
+                    <span className="font-mono">http://localhost:11434/v1</span>
+                    ), LM Studio…
+                  </p>
+                </div>
+              </div>
+
+              <div className="theme-card p-4 space-y-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs text-[var(--theme-text-dim)]">Persona</label>
+                  <select
+                    value={providerAgentId}
+                    onChange={(e) => setProviderAgentId(e.target.value)}
+                    className="theme-input w-full text-sm"
+                  >
+                    {personas.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} — {p.role}
+                        {p.custom_provider ? ' (override active)' : ''}
+                        {!p.available ? ' (no key)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs text-[var(--theme-text-dim)]">Base URL</label>
+                  <input
+                    type="text"
+                    value={providerBaseUrl}
+                    onChange={(e) => setProviderBaseUrl(e.target.value)}
+                    placeholder="https://openrouter.ai/api/v1"
+                    className="theme-input w-full font-mono text-sm"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs text-[var(--theme-text-dim)]">Model</label>
+                  <input
+                    type="text"
+                    value={providerModel}
+                    onChange={(e) => setProviderModel(e.target.value)}
+                    placeholder="llama3.2"
+                    className="theme-input w-full font-mono text-sm"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs text-[var(--theme-text-dim)]">
+                    API key <span className="opacity-60">(optional)</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showProviderKey ? 'text' : 'password'}
+                      value={providerApiKey}
+                      onChange={(e) => setProviderApiKey(e.target.value)}
+                      placeholder="Optional — leave blank if endpoint needs none"
+                      className="theme-input w-full pr-10 font-mono text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowProviderKey((v) => !v)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--theme-text-dim)] hover:text-[var(--theme-text)]"
+                    >
+                      {showProviderKey ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSaveProvider}
+                  disabled={providerSaving}
+                  className="btn-primary w-full py-2.5 text-sm flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  <Plus className="w-4 h-4" />
+                  {providerSaving ? 'Saving…' : 'Save override'}
+                </button>
+                {providerError && (
+                  <p className="text-xs text-red-400 flex items-center gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                    {providerError}
+                  </p>
+                )}
+                {providerSuccess && (
+                  <p className="text-xs text-green-500 flex items-center gap-1.5">
+                    <Check className="w-3.5 h-3.5 flex-shrink-0" />
+                    {providerSuccess}
+                  </p>
+                )}
+              </div>
+
+              {overrides.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-[10px] font-mono uppercase tracking-wider text-[var(--theme-text-dim)]">
+                    Active overrides
+                  </p>
+                  <ul className="space-y-2">
+                    {overrides.map((o) => (
+                      <li
+                        key={o.agent_id}
+                        className="theme-card px-3 py-2.5 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium text-[var(--theme-text)] truncate">
+                            {personaName(o.agent_id)}
+                          </p>
+                          <p className="text-[11px] font-mono text-[var(--theme-text-dim)] truncate">
+                            {o.base_url || 'custom endpoint'}
+                            {o.model_name ? ` · ${o.model_name}` : ''}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveProvider(o.agent_id)}
+                          className="btn-secondary p-2 text-red-400 hover:bg-red-500/10 flex-shrink-0"
+                          title={`Remove override for ${personaName(o.agent_id)}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
 
             {/* Instructions */}

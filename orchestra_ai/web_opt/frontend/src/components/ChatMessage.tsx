@@ -8,7 +8,7 @@ import { useTheme } from '@/contexts/ThemeContext'
 
 interface Message {
   id: string
-  type: 'user' | 'agent'
+  type: 'user' | 'agent' | 'system'
   agentId?: string
   agentName?: string
   agentRole?: string
@@ -33,6 +33,29 @@ interface ChatMessageProps {
 
 export default function ChatMessage({ message, agents }: ChatMessageProps) {
   const { theme } = useTheme()
+
+  if (message.type === 'system') {
+    return (
+      <motion.div
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0 }}
+        className="flex justify-center py-1"
+      >
+        <p
+          className="text-[11px] font-mono text-[var(--theme-text-dim)] px-3 py-1 rounded-full"
+          style={{
+            background: 'color-mix(in srgb, var(--theme-border) 45%, transparent)',
+            border: '1px solid var(--theme-border)',
+            letterSpacing: theme === 'mission-control' || theme === 'cyberpunk' ? '0.04em' : 'normal',
+          }}
+        >
+          {message.content}
+        </p>
+      </motion.div>
+    )
+  }
+
   const isUser = message.type === 'user'
   const agent = agents.find(a => a.id === message.agentId)
   const color = isUser ? 'var(--theme-accent)' : agent?.color || 'var(--theme-text-dim)'

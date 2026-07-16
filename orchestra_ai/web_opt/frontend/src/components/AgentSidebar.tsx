@@ -1,6 +1,6 @@
 'use client'
 
-import { motion } from 'framer-motion'
+import { motion, AnimatePresence } from 'framer-motion'
 import Image from 'next/image'
 import { Zap, Radio, Mic, MicOff } from 'lucide-react'
 import { useTheme } from '@/contexts/ThemeContext'
@@ -39,11 +39,12 @@ export default function AgentSidebar({
 }: AgentSidebarProps) {
   const { theme } = useTheme()
 
+  const count = agents.length
   const headerLabels: Record<string, { title: string; subtitle: string }> = {
-    'mission-control': { title: 'CREW STATUS', subtitle: '5 UNITS ONLINE' },
+    'mission-control': { title: 'CREW STATUS', subtitle: `${count} UNIT${count === 1 ? '' : 'S'} ONLINE` },
     'podcast-studio': { title: 'The Panel', subtitle: "Today's Guests" },
-    'cyberpunk': { title: 'OPERATIVES', subtitle: '5 NODES' },
-    'glass-morphism': { title: 'Panel', subtitle: '5 AI Experts' },
+    'cyberpunk': { title: 'OPERATIVES', subtitle: `${count} NODE${count === 1 ? '' : 'S'}` },
+    'glass-morphism': { title: 'Panel', subtitle: `${count} AI Expert${count === 1 ? '' : 's'}` },
   }
 
   const { title, subtitle } = headerLabels[theme] || headerLabels['mission-control']
@@ -102,32 +103,36 @@ export default function AgentSidebar({
 
       {/* Agent list */}
       <div className="flex-1 p-3 space-y-3 overflow-y-auto">
-        {enrichedAgents.map((agent, index) => {
-          const activity = agentActivity[agent.id] || DEFAULT_ACTIVITY
-          const isSpeaking = activity.speaking || activeAgent === agent.id
-          const isListening = !isSpeaking && anyoneSpeaking
-          return (
-            <motion.div
-              key={agent.id}
-              initial={{ opacity: 0, x: -20 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ delay: index * 0.05, type: "spring", stiffness: 300 }}
-            >
-              <AgentCard
-                agent={agent}
-                isActive={isSpeaking}
-                isListening={isListening}
-                activity={activity}
-                blind={blind}
-                theme={theme}
-              />
-            </motion.div>
-          )
-        })}
+        <AnimatePresence mode="popLayout">
+          {enrichedAgents.map((agent, index) => {
+            const activity = agentActivity[agent.id] || DEFAULT_ACTIVITY
+            const isSpeaking = activity.speaking || activeAgent === agent.id
+            const isListening = !isSpeaking && anyoneSpeaking
+            return (
+              <motion.div
+                key={agent.id}
+                layout
+                initial={{ opacity: 0, x: -20 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -24, height: 0, marginBottom: 0, transition: { duration: 0.28 } }}
+                transition={{ delay: index * 0.05, type: "spring", stiffness: 300 }}
+              >
+                <AgentCard
+                  agent={agent}
+                  isActive={isSpeaking}
+                  isListening={isListening}
+                  activity={activity}
+                  blind={blind}
+                  theme={theme}
+                />
+              </motion.div>
+            )
+          })}
+        </AnimatePresence>
       </div>
 
       {/* Status footer */}
-      <StatusFooter theme={theme} />
+      <StatusFooter theme={theme} unitCount={count} />
     </aside>
   )
 }
@@ -552,7 +557,7 @@ function AgentCard({
   )
 }
 
-function StatusFooter({ theme }: { theme: string }) {
+function StatusFooter({ theme, unitCount }: { theme: string; unitCount: number }) {
   if (theme === 'podcast-studio') {
     return (
       <div className="p-3 border-t border-[var(--theme-border)] bg-[var(--theme-panel)]">
@@ -569,7 +574,7 @@ function StatusFooter({ theme }: { theme: string }) {
       <div className="p-3 border-t border-[var(--theme-border)] bg-[var(--theme-panel)]">
         <div className="flex items-center justify-between text-[10px] font-mono">
           <span className="neon-text-cyan">● ONLINE</span>
-          <span className="text-[var(--theme-accent)]">5 UNITS</span>
+          <span className="text-[var(--theme-accent)]">{unitCount} UNIT{unitCount === 1 ? '' : 'S'}</span>
         </div>
       </div>
     )
