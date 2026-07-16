@@ -23,9 +23,7 @@ class GoogleProvider(BaseProvider):
         self,
         system_prompt: str,
         messages: list[dict],
-        temperature: Optional[float] = None,
     ) -> str:
-        temp = temperature if temperature is not None else self.config.temperature
         
         # Build content for Gemini
         contents = []
@@ -44,7 +42,6 @@ class GoogleProvider(BaseProvider):
                 contents=contents,
                 config=types.GenerateContentConfig(
                     system_instruction=system_prompt,
-                    temperature=temp,
                     max_output_tokens=self.config.max_tokens,
                 ),
             )
@@ -59,10 +56,8 @@ class GoogleProvider(BaseProvider):
         self,
         system_prompt: str,
         messages: list[dict],
-        temperature: Optional[float] = None,
     ) -> AsyncIterator[str]:
         """Stream response tokens from Google Gemini."""
-        temp = temperature if temperature is not None else self.config.temperature
         
         contents = []
         for msg in messages:
@@ -80,7 +75,6 @@ class GoogleProvider(BaseProvider):
                 contents=contents,
                 config=types.GenerateContentConfig(
                     system_instruction=system_prompt,
-                    temperature=temp,
                     max_output_tokens=self.config.max_tokens,
                 ),
             ):
@@ -97,7 +91,6 @@ class GoogleProvider(BaseProvider):
         search_query: Optional[str] = None,
     ) -> dict:
         """Generate with Google Search grounding enabled."""
-        temp = self.config.temperature
         
         contents = []
         for msg in messages:
@@ -113,7 +106,6 @@ class GoogleProvider(BaseProvider):
                 contents=contents,
                 config=types.GenerateContentConfig(
                     system_instruction=system_prompt,
-                    temperature=temp,
                     max_output_tokens=self.config.max_tokens,
                     tools=[types.Tool(google_search=types.GoogleSearch())],
                 ),

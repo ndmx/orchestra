@@ -15,7 +15,6 @@ class BaseProvider(ABC):
         self,
         system_prompt: str,
         messages: list[dict],
-        temperature: Optional[float] = None,
     ) -> str:
         """Generate a response from the model."""
         pass
@@ -24,10 +23,9 @@ class BaseProvider(ABC):
         self,
         system_prompt: str,
         messages: list[dict],
-        temperature: Optional[float] = None,
     ) -> AsyncIterator[str]:
         """Generate a streaming response. Override for true streaming, else falls back to full generation."""
-        result = await self.generate(system_prompt, messages, temperature)
+        result = await self.generate(system_prompt, messages)
         yield result
     
     @abstractmethod

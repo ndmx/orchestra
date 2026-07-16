@@ -24,9 +24,7 @@ class XAIProvider(BaseProvider):
         self,
         system_prompt: str,
         messages: list[dict],
-        temperature: Optional[float] = None,
     ) -> str:
-        temp = temperature if temperature is not None else self.config.temperature
         
         full_messages = [{"role": "system", "content": system_prompt}] + messages
         
@@ -36,7 +34,6 @@ class XAIProvider(BaseProvider):
             response = await self.client.chat.completions.create(
                 model=self.config.model_name,
                 messages=full_messages,
-                temperature=temp,
                 max_tokens=self.config.max_tokens,
             )
             
@@ -56,10 +53,8 @@ class XAIProvider(BaseProvider):
         self,
         system_prompt: str,
         messages: list[dict],
-        temperature: Optional[float] = None,
     ) -> AsyncIterator[str]:
         """Stream response tokens from xAI (OpenAI-compatible)."""
-        temp = temperature if temperature is not None else self.config.temperature
         full_messages = [{"role": "system", "content": system_prompt}] + messages
         
         logger.debug(f"XAI streaming call: model={self.config.model_name}")
@@ -68,7 +63,6 @@ class XAIProvider(BaseProvider):
             stream = await self.client.chat.completions.create(
                 model=self.config.model_name,
                 messages=full_messages,
-                temperature=temp,
                 max_tokens=self.config.max_tokens,
                 stream=True,
             )

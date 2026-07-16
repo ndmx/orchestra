@@ -21,9 +21,7 @@ class AnthropicProvider(BaseProvider):
         self,
         system_prompt: str,
         messages: list[dict],
-        temperature: Optional[float] = None,
     ) -> str:
-        # Opus 4.7+ rejects sampling params (temperature/top_p/top_k) with a 400
         logger.debug(f"Anthropic API call: model={self.config.model_name}")
 
         try:
@@ -45,7 +43,6 @@ class AnthropicProvider(BaseProvider):
         self,
         system_prompt: str,
         messages: list[dict],
-        temperature: Optional[float] = None,
     ) -> AsyncIterator[str]:
         """Stream response tokens from Anthropic."""
         logger.debug(f"Anthropic streaming call: model={self.config.model_name}")

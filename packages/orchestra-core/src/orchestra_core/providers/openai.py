@@ -21,9 +21,7 @@ class OpenAIProvider(BaseProvider):
         self,
         system_prompt: str,
         messages: list[dict],
-        temperature: Optional[float] = None,
     ) -> str:
-        # GPT-5.x reasoning models reject non-default temperature — omit it
         full_messages = [{"role": "system", "content": system_prompt}] + messages
 
         logger.debug(f"OpenAI API call: model={self.config.model_name}")
@@ -47,7 +45,6 @@ class OpenAIProvider(BaseProvider):
         self,
         system_prompt: str,
         messages: list[dict],
-        temperature: Optional[float] = None,
     ) -> AsyncIterator[str]:
         """Stream response tokens from OpenAI."""
         full_messages = [{"role": "system", "content": system_prompt}] + messages

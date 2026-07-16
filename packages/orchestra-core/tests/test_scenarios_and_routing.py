@@ -85,7 +85,7 @@ def test_agent_stream_has_no_replay_delay(stubbed_cast):
     from orchestra_core.agents import Agent
 
     class ChunkedStub(StubProvider):
-        async def generate_stream(self, system_prompt, messages, temperature=None):
+        async def generate_stream(self, system_prompt, messages):
             envelope = await self.generate(system_prompt, messages)
             third = max(1, len(envelope) // 3)
             for i in range(0, len(envelope), third):
@@ -142,7 +142,7 @@ def test_content_first_envelope_single_start(stubbed_cast):
     envelope = '{"content": "Body first", "thinking": "late thought", "signal": "none"}'
 
     class ContentFirstStub(StubProvider):
-        async def generate_stream(self, system_prompt, messages, temperature=None):
+        async def generate_stream(self, system_prompt, messages):
             for i in range(0, len(envelope), 9):
                 yield envelope[i:i + 9]
 

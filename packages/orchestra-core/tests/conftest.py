@@ -48,7 +48,7 @@ class StubProvider:
 
     last_messages: dict = {}  # persona -> messages list at call time (reset per test)
 
-    async def generate(self, system_prompt, messages, temperature=None):
+    async def generate(self, system_prompt, messages):
         name = self._persona(system_prompt)
         last = messages[-1]["content"] if messages else ""
         if name == "alex" and "Make the call" in last:
@@ -58,7 +58,7 @@ class StubProvider:
         StubProvider.last_messages[name] = [dict(m) for m in messages]
         return json.dumps(SCRIPTS.get(name, SCRIPTS["alex"]))
 
-    async def generate_stream(self, system_prompt, messages, temperature=None):
+    async def generate_stream(self, system_prompt, messages):
         yield await self.generate(system_prompt, messages)
 
     async def generate_with_search(self, system_prompt, messages, search_query=None):
