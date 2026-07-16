@@ -9,12 +9,13 @@ Phase 2 architecture:
 - All WebSocket traffic uses the typed protocol in orchestra_core.protocol.
 """
 
+import os
 from pathlib import Path
 
-BACKEND_ROOT = Path(__file__).parent
-WEB_OPT_ROOT = BACKEND_ROOT.parent
-CHATS_DIR = WEB_OPT_ROOT / "chats"
-CHATS_DIR.mkdir(exist_ok=True)
+# services/conductor/chats by default; override with ORCHESTRA_CHATS_DIR
+CONDUCTOR_ROOT = Path(__file__).resolve().parents[2]
+CHATS_DIR = Path(os.getenv("ORCHESTRA_CHATS_DIR", CONDUCTOR_ROOT / "chats"))
+CHATS_DIR.mkdir(parents=True, exist_ok=True)
 
 from dotenv import find_dotenv, load_dotenv
 load_dotenv(find_dotenv(usecwd=True))
@@ -364,6 +365,19 @@ async def clear_api_keys():
     """Forget all UI-supplied keys (env-file keys still apply). For 'Clear All'."""
     sessions.default_keystore.clear()
     return {"status": "ok", "message": "UI-supplied keys cleared for new sessions"}
+
+
+@app.get("/api-keys/status")
+async def api_keys_status():
+    """Which providers have a usable key server-side (UI-supplied or env).
+
+    Booleans only — key values are never returned. Lets the frontend show
+    correct state after a reload now that keys aren't persisted in the browser.
+    """
+    return {
+        field_name: bool(sessions.default_keystore.get(env_name))
+        for field_name, env_name in KEY_ENV_NAMES.items()
+    }
 
 
 if __name__ == "__main__":

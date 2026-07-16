@@ -1,5 +1,14 @@
 # Orchestra Unification Plan
 
+> **Status 2026-07-16:** Phases 1–3 complete and cross-reviewed (every finding fixed
+> or explicitly accepted; 33 tests). Phase 4 in progress: conductor extracted to
+> services/conductor; frontend keys out of localStorage (+ /api-keys/status).
+> Deliberate deviation: the PyQt desktop app stays in-process on orchestra-core
+> rather than becoming a WS thin client — it already shares the core engine, and a
+> Qt WebSocket rewrite buys little until a remote/multi-device use case exists.
+> temperature was removed entirely (two providers reject it; personas differentiate
+> via prompts; grok's reasoning_effort is the future per-persona energy knob).
+
 Synthesized 2026-07-16 from three independent architecture reviews (grok-4.5, GPT-5.5 via
 Codex, Claude Opus 4.8), each of which explored this repo against the same brief. All
 factual claims below were verified against the code. Raw plans archived in the session

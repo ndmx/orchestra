@@ -20,8 +20,6 @@ interface ApiKeysContextType {
 
 const ApiKeysContext = createContext<ApiKeysContextType | undefined>(undefined)
 
-const STORAGE_KEY = 'orchestra_api_keys'
-
 const defaultKeys: ApiKeys = {
   openai: '',
   anthropic: '',
@@ -30,43 +28,58 @@ const defaultKeys: ApiKeys = {
   heygen: '',
 }
 
-export function ApiKeysProvider({ children }: { children: ReactNode }) {
-  const [apiKeys, setApiKeys] = useState<ApiKeys>(defaultKeys)
+type ServerKeyStatus = Record<keyof ApiKeys, boolean>
 
-  // Load from localStorage on mount
-  useEffect(() => {
+const noServerKeys: ServerKeyStatus = {
+  openai: false,
+  anthropic: false,
+  google: false,
+  xai: false,
+  heygen: false,
+}
+
+export function ApiKeysProvider({ children }: { children: ReactNode }) {
+  // Keys live in memory only — never localStorage. The conductor holds them
+  // process-locally; after a page reload the fields are empty but the server
+  // still has usable keys, reported by /api-keys/status (booleans only).
+  const [apiKeys, setApiKeys] = useState<ApiKeys>(defaultKeys)
+  const [serverKeys, setServerKeys] = useState<ServerKeyStatus>(noServerKeys)
+
+  const refreshServerStatus = async () => {
     try {
-      const stored = localStorage.getItem(STORAGE_KEY)
-      if (stored) {
-        const parsed = JSON.parse(stored)
-        setApiKeys({ ...defaultKeys, ...parsed })
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api-keys/status`)
+      if (response.ok) {
+        setServerKeys({ ...noServerKeys, ...(await response.json()) })
       }
     } catch (error) {
-      console.error('Failed to load API keys:', error)
+      console.error('Failed to fetch key status:', error)
     }
+  }
+
+  useEffect(() => {
+    refreshServerStatus()
   }, [])
 
   const updateApiKeys = (keys: Partial<ApiKeys>) => {
-    setApiKeys(prev => {
-      const updated = { ...prev, ...keys }
-      // Save to localStorage
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(updated))
-      } catch (error) {
-        console.error('Failed to save API keys:', error)
-      }
-      return updated
-    })
+    setApiKeys(prev => ({ ...prev, ...keys }))
   }
 
-  const clearApiKeys = () => {
+  const clearApiKeys = async () => {
     setApiKeys(defaultKeys)
-    localStorage.removeItem(STORAGE_KEY)
+    try {
+      await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api-keys`, { method: 'DELETE' })
+    } catch (error) {
+      console.error('Failed to clear server keys:', error)
+    }
+    refreshServerStatus()
   }
 
   const hasRequiredKeys = () => {
-    // At least one AI provider key must be set
-    return !!(apiKeys.openai || apiKeys.anthropic || apiKeys.google || apiKeys.xai)
+    // At least one AI provider key, either entered this session or already
+    // usable server-side (env file or an earlier save this process).
+    const local = !!(apiKeys.openai || apiKeys.anthropic || apiKeys.google || apiKeys.xai)
+    const server = serverKeys.openai || serverKeys.anthropic || serverKeys.google || serverKeys.xai
+    return local || server
   }
 
   const loadFromEnv = (envContent: string) => {

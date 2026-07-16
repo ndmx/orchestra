@@ -48,14 +48,16 @@ if [ ! -f "$PROJECT_ROOT/.env" ]; then
     exit 1
 fi
 
-# Setup and run backend (uv workspace: orchestra-core + web extras)
-echo -e "${GREEN}[1/2] Starting Backend (FastAPI)...${NC}"
-cd "$PROJECT_ROOT"
-uv sync --all-extras --quiet
+# Setup and run the conductor service (uv workspace member)
+echo -e "${GREEN}[1/2] Starting Conductor (FastAPI)...${NC}"
+WORKSPACE_ROOT="$(cd "$PROJECT_ROOT/.." && pwd)"
+cd "$WORKSPACE_ROOT"
+uv sync --all-packages --quiet
 
-echo -e "${GREEN}Backend starting on http://localhost:8000${NC}"
-uv run python "$BACKEND_DIR/main.py" &
+echo -e "${GREEN}Conductor starting on http://localhost:8000${NC}"
+uv run python "$WORKSPACE_ROOT/services/conductor/src/conductor/main.py" &
 BACKEND_PID=$!
+cd "$PROJECT_ROOT"
 
 # Wait for backend to be ready
 sleep 2
