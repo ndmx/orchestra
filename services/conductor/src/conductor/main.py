@@ -81,7 +81,6 @@ class ApiKeysUpdate(BaseModel):
     anthropic: Optional[str] = None
     google: Optional[str] = None
     xai: Optional[str] = None
-    heygen: Optional[str] = None
 
 
 class AgentInfo(BaseModel):
@@ -189,7 +188,6 @@ KEY_ENV_NAMES = {
     "anthropic": "ANTHROPIC_API_KEY",
     "google": "GOOGLE_API_KEY",
     "xai": "XAI_API_KEY",
-    "heygen": "HEYGEN_API_KEY",
 }
 
 

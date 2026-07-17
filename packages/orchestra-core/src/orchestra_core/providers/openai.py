@@ -1,7 +1,7 @@
 """OpenAI/GPT provider."""
 
 import logging
-from typing import AsyncIterator, Optional
+from typing import AsyncIterator
 
 from openai import AsyncOpenAI
 
@@ -66,12 +66,4 @@ class OpenAIProvider(BaseProvider):
             logger.error(f"OpenAI streaming error: {e}")
             yield f" [interrupted: {str(e)[:50]}]"
     
-    async def generate_with_search(
-        self,
-        system_prompt: str,
-        messages: list[dict],
-        search_query: Optional[str] = None,
-    ) -> dict:
-        response = await self.generate(system_prompt, messages)
-        return {"response": response, "sources": []}
 

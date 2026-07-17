@@ -4,7 +4,7 @@ import json
 import logging
 from pathlib import Path
 from collections import Counter
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 from ..config.agents import AgentConfig
 from .base import Agent

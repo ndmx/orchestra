@@ -12,7 +12,7 @@ retry; 403 = tier denied, 429 = quota — surfaced distinctly, never as re-login
 """
 
 import logging
-from typing import AsyncIterator, Awaitable, Callable, Optional
+from typing import AsyncIterator, Awaitable, Callable
 
 from openai import APIStatusError, AsyncOpenAI
 
@@ -109,6 +109,3 @@ class OAuthResponsesProvider(BaseProvider):
                     raise action
                 raise
 
-    async def generate_with_search(self, system_prompt: str, messages: list[dict],
-                                   search_query: Optional[str] = None) -> dict:
-        return {"response": await self.generate(system_prompt, messages), "sources": []}

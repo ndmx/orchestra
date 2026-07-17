@@ -1,12 +1,10 @@
 """Base Agent class."""
 
-import asyncio
 import json
 import logging
 from pathlib import Path
 from typing import AsyncIterator, Optional
 
-from ..config.settings import MOTTO
 from ..config.agents import AgentConfig
 from ..providers import get_provider
 from .response import AgentResponse

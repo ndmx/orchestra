@@ -3,7 +3,6 @@ Model configurations for AI providers.
 """
 
 import logging
-import os
 from dataclasses import dataclass
 from typing import Optional
 
@@ -25,9 +24,6 @@ class ModelConfig:
     extra_headers: Optional[dict] = None
 
 
-def get_api_key(key_name: str) -> str:
-    """Deprecated: env-only lookup. Prefer passing a KeyStore to get_model_configs."""
-    return KeyStore().require(key_name)
 
 
 def get_model_configs(keystore: Optional[KeyStore] = None) -> dict[str, ModelConfig]:

@@ -4,7 +4,7 @@ Orchestrator: backward-compatible facade over the ScenarioEngine.
 The conversation flow that used to be hardcoded here lives in scenario files now
 (orchestra_core/scenarios/*.yaml) executed by ScenarioEngine. This class keeps the
 API the desktop and web apps already use: process_user_input(_stream), state,
-conversation_log, agents, clear_session, get_session_data.
+conversation_log, agents, clear_session.
 """
 
 import logging
@@ -114,3 +114,4 @@ class Orchestrator:
             "phase": self.engine.state.phase.value,
             "scenario": self.scenario.name,
         }
+

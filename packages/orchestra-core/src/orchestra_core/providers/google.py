@@ -1,7 +1,7 @@
 """Google/Gemini provider with search grounding."""
 
 import logging
-from typing import AsyncIterator, Optional
+from typing import AsyncIterator
 
 from google import genai
 from google.genai import types
@@ -83,52 +83,4 @@ class GoogleProvider(BaseProvider):
         except Exception as e:
             logger.error(f"Google streaming error: {e}")
             yield f" [interrupted: {str(e)[:50]}]"
-    
-    async def generate_with_search(
-        self,
-        system_prompt: str,
-        messages: list[dict],
-        search_query: Optional[str] = None,
-    ) -> dict:
-        """Generate with Google Search grounding enabled."""
-        
-        contents = []
-        for msg in messages:
-            role = "user" if msg["role"] == "user" else "model"
-            contents.append(types.Content(
-                role=role,
-                parts=[types.Part(text=msg["content"])]
-            ))
-        
-        try:
-            response = await self.client.aio.models.generate_content(
-                model=self.model_name,
-                contents=contents,
-                config=types.GenerateContentConfig(
-                    system_instruction=system_prompt,
-                    max_output_tokens=self.config.max_tokens,
-                    tools=[types.Tool(google_search=types.GoogleSearch())],
-                ),
-            )
-            
-            # Extract sources from grounding metadata
-            sources = []
-            if hasattr(response, 'candidates') and response.candidates:
-                candidate = response.candidates[0]
-                if hasattr(candidate, 'grounding_metadata') and candidate.grounding_metadata:
-                    metadata = candidate.grounding_metadata
-                    if hasattr(metadata, 'grounding_chunks') and metadata.grounding_chunks:
-                        for chunk in metadata.grounding_chunks:
-                            if hasattr(chunk, 'web') and chunk.web:
-                                sources.append({
-                                    "title": getattr(chunk.web, 'title', 'Unknown'),
-                                    "url": getattr(chunk.web, 'uri', ''),
-                                })
-            
-            return {"response": response.text, "sources": sources}
-        except Exception as e:
-            logger.error(f"Google search API error: {e}")
-            # Fallback to regular generation
-            response = await self.generate(system_prompt, messages)
-            return {"response": response, "sources": []}
 
