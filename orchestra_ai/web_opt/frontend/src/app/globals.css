@@ -980,3 +980,109 @@ html, body {
 .stage-view * {
   --stage-fg: #e2e8f0;
 }
+
+/* ============================================================
+   Stage redesign — real typography, living light, character
+   ============================================================ */
+
+.stage-view {
+  --stage-display: 'Fraunces', 'Iowan Old Style', Georgia, serif;
+  --stage-body: 'Inter', -apple-system, system-ui, sans-serif;
+  --stage-mono: 'JetBrains Mono', ui-monospace, monospace;
+  font-family: var(--stage-body);
+  color: var(--stage-fg);
+}
+
+/* Display type: names, titles, the show voice — warm editorial serif,
+   NOT monospace. This is the single biggest shift away from "AI dashboard". */
+.stage-display {
+  font-family: var(--stage-display);
+  font-optical-sizing: auto;
+  letter-spacing: -0.01em;
+}
+.stage-kicker {
+  font-family: var(--stage-mono);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+}
+
+/* Living studio backdrop: slow drifting key + fill lights so the empty
+   stage is never static. */
+.stage-backdrop {
+  background:
+    radial-gradient(ellipse 60% 45% at 50% 38%, rgba(56, 68, 110, 0.20) 0%, transparent 60%),
+    radial-gradient(ellipse 100% 80% at 50% 108%, rgba(0, 0, 0, 0.9) 0%, transparent 55%),
+    linear-gradient(180deg, #0b0d14 0%, #06070c 45%, #030308 100%);
+}
+.stage-backdrop::before {
+  content: '';
+  position: absolute;
+  inset: -20%;
+  background:
+    radial-gradient(circle 40vw at 25% 30%, rgba(74, 144, 217, 0.10), transparent 60%),
+    radial-gradient(circle 36vw at 78% 62%, rgba(233, 69, 96, 0.09), transparent 60%),
+    radial-gradient(circle 30vw at 55% 90%, rgba(46, 204, 113, 0.06), transparent 60%);
+  filter: blur(30px);
+  animation: stage-lights 26s ease-in-out infinite alternate;
+  opacity: 0.9;
+}
+.stage-backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at center, transparent 42%, rgba(0, 0, 0, 0.6) 100%);
+  pointer-events: none;
+}
+@keyframes stage-lights {
+  0%   { transform: translate3d(0, 0, 0) scale(1); }
+  50%  { transform: translate3d(3%, -2%, 0) scale(1.06); }
+  100% { transform: translate3d(-2%, 2%, 0) scale(1.03); }
+}
+
+/* Portrait tiles: characters, not security cameras. Rounded, softly
+   framed, each drifting on its own gentle rhythm. */
+.stage-portrait {
+  border-radius: 14px;
+  overflow: hidden;
+  background: #0a0b11;
+  transition: box-shadow 0.5s ease, transform 0.5s ease;
+}
+.stage-portrait-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 22%;
+  will-change: transform, filter;
+}
+/* Per-persona idle float: staggered so the panel never moves in lockstep */
+.stage-float-0 { animation: stage-float 9s ease-in-out infinite; }
+.stage-float-1 { animation: stage-float 11s ease-in-out infinite 0.8s; }
+.stage-float-2 { animation: stage-float 10s ease-in-out infinite 1.6s; }
+.stage-float-3 { animation: stage-float 12s ease-in-out infinite 0.4s; }
+.stage-float-4 { animation: stage-float 9.5s ease-in-out infinite 2.1s; }
+@keyframes stage-float {
+  0%, 100% { transform: scale(1.06) translateY(0); }
+  50%      { transform: scale(1.09) translateY(-1.2%); }
+}
+.stage-portrait--speaking .stage-portrait-img {
+  filter: brightness(1.1) saturate(1.12) contrast(1.02);
+}
+.stage-portrait--listening .stage-portrait-img {
+  filter: brightness(0.62) saturate(0.7);
+}
+
+/* Speaking halo — a soft bloom in the persona color, not a neon ring */
+@keyframes stage-halo {
+  0%, 100% { opacity: 0.55; }
+  50%      { opacity: 0.9; }
+}
+.stage-halo {
+  animation: stage-halo 2.4s ease-in-out infinite;
+}
+
+/* Name/role plate at the base of each portrait */
+.stage-nameplate {
+  background: linear-gradient(180deg, transparent, rgba(4, 5, 9, 0.82) 62%, rgba(4, 5, 9, 0.96));
+}

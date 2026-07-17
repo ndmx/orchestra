@@ -17,13 +17,13 @@ export default function Ticker({ leoItems, fallback = 'ORCHESTRA LIVE' }: Ticker
       .slice(-4)
 
     if (cleaned.length === 0) {
-      return `RESEARCH DESK // ${fallback}  ·  ORCHESTRA LIVE  ·  MULTI-AGENT BROADCAST`
+      return `${fallback}  ·  ORCHESTRA — LIVE FROM THE PANEL`
     }
 
     return cleaned
       .map((t) => {
         const short = t.length > 220 ? `${t.slice(0, 220)}…` : t
-        return `RESEARCH DESK // ${short}`
+        return `ON THE WIRE // ${short}`
       })
       .join('   ···   ')
   }, [leoItems, fallback])

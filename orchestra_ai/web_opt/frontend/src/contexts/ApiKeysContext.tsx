@@ -7,7 +7,6 @@ export interface ApiKeys {
   anthropic: string
   google: string
   xai: string
-  heygen: string
 }
 
 interface ApiKeysContextType {
@@ -25,7 +24,6 @@ const defaultKeys: ApiKeys = {
   anthropic: '',
   google: '',
   xai: '',
-  heygen: '',
 }
 
 type ServerKeyStatus = Record<keyof ApiKeys, boolean>
@@ -35,7 +33,6 @@ const noServerKeys: ServerKeyStatus = {
   anthropic: false,
   google: false,
   xai: false,
-  heygen: false,
 }
 
 export function ApiKeysProvider({ children }: { children: ReactNode }) {
@@ -97,7 +94,6 @@ export function ApiKeysProvider({ children }: { children: ReactNode }) {
       else if (key === 'ANTHROPIC_API_KEY') parsed.anthropic = value
       else if (key === 'GOOGLE_API_KEY') parsed.google = value
       else if (key === 'XAI_API_KEY') parsed.xai = value
-      else if (key === 'HEYGEN_API_KEY') parsed.heygen = value
     })
 
     updateApiKeys(parsed)

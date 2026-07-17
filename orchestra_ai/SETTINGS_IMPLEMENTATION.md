@@ -21,7 +21,7 @@ Added a comprehensive API key management system to the Orchestra AI web frontend
 
 #### 2. SettingsModal (`src/components/SettingsModal.tsx`)
 - Full-featured settings interface
-- 5 AI provider key inputs (OpenAI, Anthropic, Google, xAI, HeyGen)
+- 4 provider key inputs (OpenAI, Anthropic, Google, xAI)
 - Show/hide password toggles
 - Upload .env file button
 - Download .env file button
@@ -55,7 +55,6 @@ class ApiKeysUpdate(BaseModel):
     anthropic: Optional[str] = None
     google: Optional[str] = None
     xai: Optional[str] = None
-    heygen: Optional[str] = None
 ```
 
 #### 2. New Functions

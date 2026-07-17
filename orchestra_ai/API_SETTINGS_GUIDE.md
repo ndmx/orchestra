@@ -10,7 +10,6 @@ Orchestra AI now supports dynamic API key management through the frontend settin
   - **Anthropic** (Claude models) - For Elena (Skeptic)
   - **Google AI** (Gemini models) - For Leo (Analyst)
   - **xAI** (Grok models) - For Alex (Moderator) and Rico (Wildcard)
-  - **HeyGen** (Video generation) - Optional, for video avatars
 
 ### 2. Security
 - API keys are stored **locally in browser localStorage**
@@ -31,7 +30,6 @@ OPENAI_API_KEY=sk-...
 ANTHROPIC_API_KEY=sk-ant-...
 GOOGLE_API_KEY=AIza...
 XAI_API_KEY=xai-...
-HEYGEN_API_KEY=hg-...
 ```
 
 #### Download .env File
@@ -117,15 +115,6 @@ XAI_API_KEY=xai-...
 
 **Cost**: Pay-per-use pricing
 
-### HeyGen (Optional - Video Generation)
-1. Visit: https://heygen.com
-2. Create account
-3. Go to API settings
-4. Generate API key
-5. Copy key
-
-**Cost**: Paid plans starting at $24/month
-
 ## Architecture
 
 ### Frontend (Next.js)
@@ -162,7 +151,6 @@ Body: {
   "anthropic": "sk-ant-...",
   "google": "AIza...",
   "xai": "xai-...",
-  "heygen": "hg-..."
 }
 Response: {
   "status": "ok",

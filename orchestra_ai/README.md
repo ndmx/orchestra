@@ -98,7 +98,6 @@ ANTHROPIC_API_KEY=your-anthropic-key
 GOOGLE_API_KEY=your-google-key
 
 # Video Generation (optional)
-HEYGEN_API_KEY=your-heygen-key
 ```
 
 📚 **See [API_SETTINGS_GUIDE.md](API_SETTINGS_GUIDE.md) for detailed documentation**

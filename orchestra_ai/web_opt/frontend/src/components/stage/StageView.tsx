@@ -62,9 +62,9 @@ const DEFAULT_ACTIVITY: AgentActivity = {
 }
 
 const SCENARIO_FALLBACK: Record<string, string> = {
-  podcast_panel: 'PODCAST PANEL — LIVE MULTI-AGENT DISCUSSION',
-  blind_panel: 'BLIND PANEL — IDENTITIES HIDDEN UNTIL REVEAL',
-  chat_1on1: 'DIRECT LINE — ONE-ON-ONE SESSION',
+  podcast_panel: 'ORCHESTRA — LIVE FROM THE PANEL',
+  blind_panel: 'BLIND PANEL — EVERYONE OFF THE RECORD UNTIL THE REVEAL',
+  chat_1on1: 'ONE ON ONE — JUST THE TWO OF YOU',
 }
 
 export default function StageView({
@@ -283,11 +283,12 @@ export default function StageView({
               <div className="h-full flex items-center justify-center">
                 {orderedAgents.length === 0 ? (
                   <div className="text-center py-16">
-                    <p className="font-mono text-xs tracking-[0.25em] text-slate-500 uppercase mb-2">
-                      Stage Empty
+                    <p className="stage-kicker text-[10px] text-slate-500 mb-3">Empty room</p>
+                    <p className="stage-display text-2xl sm:text-3xl text-slate-300 mb-2">
+                      Nobody&apos;s miked up yet
                     </p>
-                    <p className="text-sm text-slate-600 max-w-sm mx-auto">
-                      Waiting for cast · send a line to go live
+                    <p className="text-sm text-slate-500 max-w-sm mx-auto">
+                      Add a voice in Settings — a key, a subscription, or a local model — and they&apos;ll take the stage.
                     </p>
                   </div>
                 ) : (

@@ -2,6 +2,11 @@
 
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react'
 
+// Two looks are OFFERED: Podcast (warm broadcast) and Mission Control (dark ops).
+// The union still names the retired 'cyberpunk'/'glass-morphism' so the many
+// legacy `theme === 'cyberpunk'` branches across components stay type-valid as
+// unreachable dead code (a follow-up can prune them). THEMES/VALID gate what the
+// switcher can actually select, so those looks are unreachable at runtime.
 export type ThemeName = 'mission-control' | 'podcast-studio' | 'cyberpunk' | 'glass-morphism'
 
 interface ThemeConfig {
@@ -12,11 +17,12 @@ interface ThemeConfig {
 }
 
 export const THEMES: ThemeConfig[] = [
-  { id: 'mission-control', name: 'Mission Control', description: 'NASA-style dark interface', icon: '🚀' },
-  { id: 'podcast-studio', name: 'Podcast Studio', description: 'Warm professional talk show', icon: '🎙️' },
-  { id: 'cyberpunk', name: 'Cyberpunk', description: 'Neon futuristic aesthetic', icon: '🌃' },
-  { id: 'glass-morphism', name: 'Glass', description: 'Sleek Apple-inspired design', icon: '✨' },
+  { id: 'podcast-studio', name: 'Podcast', description: 'Warm broadcast look', icon: '🎙️' },
+  { id: 'mission-control', name: 'Mission Control', description: 'Dark ops interface', icon: '🛰️' },
 ]
+
+const DEFAULT_THEME: ThemeName = 'podcast-studio'
+const VALID = new Set(THEMES.map((t) => t.id))
 
 interface ThemeContextType {
   theme: ThemeName
@@ -27,26 +33,23 @@ interface ThemeContextType {
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined)
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<ThemeName>('mission-control')
-  const [mounted, setMounted] = useState(false)
+  const [theme, setThemeState] = useState<ThemeName>(DEFAULT_THEME)
 
   useEffect(() => {
-    setMounted(true)
-    const saved = localStorage.getItem('orchestra-theme') as ThemeName
-    if (saved && THEMES.some(t => t.id === saved)) {
-      setThemeState(saved)
-    }
+    // Restore a saved choice, but only if it's still a valid theme (a stale
+    // 'glass-morphism'/'cyberpunk' falls back to the default).
+    const saved = localStorage.getItem('orchestra-theme') as ThemeName | null
+    if (saved && VALID.has(saved)) setThemeState(saved)
+    else localStorage.removeItem('orchestra-theme')
   }, [])
 
   useEffect(() => {
-    if (mounted) {
-      document.documentElement.setAttribute('data-theme', theme)
-      localStorage.setItem('orchestra-theme', theme)
-    }
-  }, [theme, mounted])
+    document.documentElement.setAttribute('data-theme', theme)
+    try { localStorage.setItem('orchestra-theme', theme) } catch { /* ignore */ }
+  }, [theme])
 
-  const setTheme = (newTheme: ThemeName) => {
-    setThemeState(newTheme)
+  const setTheme = (next: ThemeName) => {
+    if (VALID.has(next)) setThemeState(next)
   }
 
   return (

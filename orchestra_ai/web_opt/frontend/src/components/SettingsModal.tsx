@@ -170,13 +170,6 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
       description: 'For Grok models (Alex, Rico)',
       color: '#000000',
     },
-    {
-      id: 'heygen' as const,
-      name: 'HeyGen',
-      placeholder: 'hg-...',
-      description: 'For video generation (optional)',
-      color: '#FF6B6B',
-    },
   ]
 
   const fetchAgents = useCallback(async () => {
@@ -642,7 +635,6 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
         anthropic: '',
         google: '',
         xai: '',
-        heygen: '',
       })
     }
   }
@@ -686,7 +678,6 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
           anthropic: 'ANTHROPIC_API_KEY',
           google: 'GOOGLE_API_KEY',
           xai: 'XAI_API_KEY',
-          heygen: 'HEYGEN_API_KEY',
         }[key]
         return `${envKey}=${value}`
       })

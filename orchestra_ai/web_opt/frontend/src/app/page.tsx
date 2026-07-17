@@ -2,11 +2,10 @@
 
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Send, RotateCcw, Sparkles, MessageCircle, Plus, Clock, Radio, Zap, Terminal, Mic, Check, ClipboardList, Settings, X, Eye, EyeOff, Users, ChevronDown, Tv, MessagesSquare } from 'lucide-react'
+import { Send, RotateCcw, Sparkles, MessageCircle, Plus, Clock, Radio, Zap, Terminal, Mic, Check, ClipboardList, Settings, X, Eye, EyeOff, Users, ChevronDown, ScrollText } from 'lucide-react'
 import AgentSidebar from '@/components/AgentSidebar'
 import ChatMessage from '@/components/ChatMessage'
 import TypingIndicator from '@/components/TypingIndicator'
-import ThemeSwitcher from '@/components/ThemeSwitcher'
 import SettingsModal from '@/components/SettingsModal'
 import type { AgentInfo } from '@/components/SettingsModal'
 import StageView from '@/components/stage/StageView'
@@ -56,7 +55,7 @@ const AGENTS = [
 ]
 
 export default function Home() {
-  const { theme } = useTheme()
+  const { theme, setTheme, themes } = useTheme()
   const { apiKeys, hasRequiredKeys } = useApiKeys()
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
@@ -402,16 +401,16 @@ export default function Home() {
 
   // Theme-specific labels
   const headerConfig: Record<string, { title: string; subtitle: string; icon: typeof Radio }> = {
-    'mission-control': { title: 'ORCHESTRA', subtitle: '// MULTI-AGENT COMMAND CENTER v3.0', icon: Radio },
-    'podcast-studio': { title: 'Orchestra', subtitle: 'Multi-Voice Discussion Platform', icon: Mic },
-    'cyberpunk': { title: 'ORCHESTRA', subtitle: '// NEURAL_NETWORK_v3.0', icon: Zap },
-    'glass-morphism': { title: 'Orchestra', subtitle: 'Multi-Agent Discussion Platform', icon: Sparkles },
+    'mission-control': { title: 'ORCHESTRA', subtitle: '// THE LIVE PANEL', icon: Radio },
+    'podcast-studio': { title: 'Orchestra', subtitle: 'A room of distinct voices', icon: Mic },
+    'cyberpunk': { title: 'ORCHESTRA', subtitle: '// ON THE RECORD', icon: Zap },
+    'glass-morphism': { title: 'Orchestra', subtitle: 'A room of distinct voices', icon: Sparkles },
   }
-  
+
   const sidebarLabels: Record<string, string> = {
-    'mission-control': 'MISSION LOG',
+    'mission-control': 'THE LOG',
     'podcast-studio': 'Episodes',
-    'cyberpunk': 'DATA_LOG',
+    'cyberpunk': 'THE_LOG',
     'glass-morphism': 'Conversations',
   }
 
@@ -476,22 +475,38 @@ export default function Home() {
                   type="button"
                   data-active={isStage}
                   onClick={() => setViewMode('stage')}
-                  title="Stage view"
-                  className="flex items-center gap-1"
+                  title="Watch the show"
+                  className="flex items-center gap-1.5"
                 >
-                  <Tv className="w-3 h-3" />
-                  Stage
+                  <Radio className="w-3.5 h-3.5" />
+                  Show
                 </button>
                 <button
                   type="button"
                   data-active={!isStage}
                   onClick={() => setViewMode('classic')}
-                  title="Classic chat view"
-                  className="flex items-center gap-1"
+                  title="Read the transcript"
+                  className="flex items-center gap-1.5"
                 >
-                  <MessagesSquare className="w-3 h-3" />
-                  Classic
+                  <ScrollText className="w-3.5 h-3.5" />
+                  Transcript
                 </button>
+              </div>
+              {/* Look switcher — relocated from the old floating carousel */}
+              <div className="stage-view-toggle" role="group" aria-label="Look">
+                {themes.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    data-active={theme === t.id}
+                    onClick={() => setTheme(t.id)}
+                    title={t.description}
+                    className="flex items-center gap-1.5"
+                  >
+                    <span aria-hidden>{t.icon}</span>
+                    {t.name}
+                  </button>
+                ))}
               </div>
               <ModeSelector
                 mode={scenarioMode}
@@ -582,7 +597,7 @@ export default function Home() {
               }}
             >
               <EyeOff className="w-3.5 h-3.5 flex-shrink-0" />
-              <span>Blind Panel — models hidden</span>
+              <span>Blind Panel — everyone&apos;s off the record until the reveal</span>
             </div>
           </div>
         )}
@@ -743,7 +758,6 @@ export default function Home() {
         </div>
       )}
       
-      <ThemeSwitcher />
       <SettingsModal
         isOpen={showSettings}
         onClose={() => setShowSettings(false)}
@@ -1151,10 +1165,10 @@ function ConnectionStatus({ isConnected, theme }: { isConnected: boolean; theme:
 
 function EmptyState({ theme, mode }: { theme: string; mode: ScenarioMode }) {
   const configs: Record<string, { icon: typeof Terminal; title: string; subtitle: string }> = {
-    'mission-control': { icon: Radio, title: 'AWAITING INPUT', subtitle: 'Initialize multi-agent discussion. Enter query to activate crew.' },
-    'podcast-studio': { icon: Mic, title: 'Welcome to the Show', subtitle: 'Start a discussion and watch our panel debate your topic together.' },
-    'cyberpunk': { icon: Terminal, title: 'AWAITING INPUT', subtitle: 'Initialize neural network conversation. Enter query to activate agent swarm.' },
-    'glass-morphism': { icon: Sparkles, title: 'Start a Conversation', subtitle: 'Ask anything and our panel of AI experts will share their perspectives.' },
+    'mission-control': { icon: Radio, title: 'STANDING BY', subtitle: 'Give the room a topic and they take it from there.' },
+    'podcast-studio': { icon: Mic, title: 'The floor is yours', subtitle: 'Drop in a question and the room will pick it up and run.' },
+    'cyberpunk': { icon: Terminal, title: 'STANDING BY', subtitle: 'Give the room a topic and they take it from there.' },
+    'glass-morphism': { icon: Sparkles, title: 'The floor is yours', subtitle: 'Drop in a question and the room will pick it up and run.' },
   }
 
   const modeOverrides: Partial<Record<ScenarioMode, { title: string; subtitle: string }>> = {

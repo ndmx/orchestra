@@ -37,7 +37,6 @@ nano .env
 | **Anthropic** | Elena (Skeptic) | `sk-ant-...` | [Get Key](https://console.anthropic.com/settings/keys) |
 | **Google AI** | Leo (Analyst) | `AIza...` | [Get Key](https://makersuite.google.com/app/apikey) |
 | **xAI** | Alex, Rico | `xai-...` | [Get Key](https://console.x.ai) |
-| **HeyGen** | Video Gen | `hg-...` | [Get Key](https://heygen.com) |
 
 ## 📍 Key Features
 
