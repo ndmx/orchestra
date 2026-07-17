@@ -20,6 +20,9 @@ class ModelConfig:
     api_key: str
     base_url: Optional[str] = None
     max_tokens: int = 1024
+    # OAuth-backed personas: async () -> bearer token, plus any extra headers
+    token_getter: Optional[object] = None
+    extra_headers: Optional[dict] = None
 
 
 def get_api_key(key_name: str) -> str:

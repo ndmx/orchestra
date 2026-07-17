@@ -21,6 +21,26 @@ from dataclasses import replace as dc_replace
 
 from ..config import get_agent_configs
 from ..config.models import ModelConfig
+from ..oauth import openai as _openai_flow
+from ..oauth import xai as _xai_flow
+
+
+def _oauth_model_config(provider: str, token_store) -> ModelConfig:
+    flow = {"xai": _xai_flow, "openai": _openai_flow}[provider]
+    extra = None
+    if provider == "openai":
+        cred = token_store.credential("openai")
+        acct = (cred.extra.get("chatgpt_account_id") if cred else None)
+        if acct:
+            extra = {"Chatgpt-Account-Id": acct}
+    return ModelConfig(
+        provider="oauth_responses",
+        model_name=flow.DEFAULT_MODEL,
+        api_key="",
+        base_url=flow.INFERENCE_BASE,
+        token_getter=token_store.token_getter(provider),
+        extra_headers=extra,
+    )
 from ..keystore import KeyStore
 from ..orchestration import Orchestrator
 from .manager import ActionManager
@@ -32,7 +52,9 @@ class Session:
     def __init__(self, session_id: str, action: ActionManager, keystore: KeyStore,
                  scenario: str = "podcast_panel", cast_filter=None,
                  provider_overrides: Optional[dict] = None,
-                 persona_overrides: Optional[dict] = None):
+                 persona_overrides: Optional[dict] = None,
+                 oauth_overrides: Optional[dict] = None,
+                 token_store=None):
         self.id = session_id
         self.action = action
         self.keystore = keystore
@@ -43,6 +65,9 @@ class Session:
         self.provider_overrides = dict(provider_overrides or {})
         # agent_id -> {"display_name": ...}: user-chosen persona names
         self.persona_overrides = dict(persona_overrides or {})
+        # agent_id -> "xai"|"openai": run this persona on a subscription OAuth login
+        self.oauth_overrides = dict(oauth_overrides or {})
+        self.token_store = token_store
         self.created_at = datetime.now().isoformat()
         self.revealed = False   # Blind Panel: provenance reveal sent yet?
         self._orchestrator: Optional[Orchestrator] = None
@@ -67,6 +92,11 @@ class Session:
                         api_key=o.get("api_key", ""),
                         base_url=o["base_url"],
                     ))
+            for agent_id, prov in self.oauth_overrides.items():
+                if agent_id in configs and self.token_store is not None:
+                    configs[agent_id] = dc_replace(
+                        configs[agent_id],
+                        model=_oauth_model_config(prov, self.token_store))
             self._orchestrator = Orchestrator(
                 agent_configs=configs,
                 scenario=self.scenario,
@@ -97,8 +127,10 @@ class SessionStore:
         chats_dir: Path | str = "chats",
         default_keystore: Optional[KeyStore] = None,
         max_sessions: int = 50,
+        token_store=None,
     ):
         self._chats_dir = Path(chats_dir)
+        self.token_store = token_store   # OAuth TokenStore (subscription sign-in)
         self._sessions: OrderedDict[str, Session] = OrderedDict()
         self._max_sessions = max_sessions
         # Keys set via the API land here and seed *new* sessions; set_key() also
@@ -107,6 +139,8 @@ class SessionStore:
         self.provider_overrides: dict = {}
         # agent_id -> {"display_name": str | None, "avatar_url": str | None}
         self.persona_overrides: dict = {}
+        # agent_id -> "xai" | "openai": persona runs on a subscription OAuth login
+        self.oauth_overrides: dict = {}
 
     def create(self, keystore: Optional[KeyStore] = None,
                scenario: str = "podcast_panel", cast_filter=None) -> Session:
@@ -117,7 +151,9 @@ class SessionStore:
         session = Session(session_id, action=action, keystore=ks, scenario=scenario,
                           cast_filter=cast_filter,
                           provider_overrides=self.provider_overrides,
-                          persona_overrides=self.persona_overrides)
+                          persona_overrides=self.persona_overrides,
+                          oauth_overrides=self.oauth_overrides,
+                          token_store=self.token_store)
         self._sessions[session_id] = session
         self._evict_if_needed()
         logger.info(f"Session created: {session_id} scenario={scenario} "
@@ -174,6 +210,20 @@ class SessionStore:
             if session.started:
                 session.rebuild()
         return existed
+
+    def set_oauth_backing(self, agent_id: str, provider: Optional[str]) -> None:
+        """Back a persona with a subscription OAuth login (provider) or clear it."""
+        if provider:
+            self.oauth_overrides[agent_id] = provider
+        else:
+            self.oauth_overrides.pop(agent_id, None)
+        for session in self._sessions.values():
+            if provider:
+                session.oauth_overrides[agent_id] = provider
+            else:
+                session.oauth_overrides.pop(agent_id, None)
+            if session.started:
+                session.rebuild()
 
     def set_persona(self, agent_id: str, display_name: Optional[str] = None,
                     avatar_url: Optional[str] = None) -> None:

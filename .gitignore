@@ -27,3 +27,4 @@ node_modules/
 
 orchestra_ai/video_avatars/env.js
 video_generator/env.js*.tsbuildinfo
+.oauth_tokens.json

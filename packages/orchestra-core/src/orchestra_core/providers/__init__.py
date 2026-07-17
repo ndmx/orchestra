@@ -6,6 +6,7 @@ from .openai import OpenAIProvider
 from .anthropic import AnthropicProvider
 from .google import GoogleProvider
 from .custom import OpenAICompatibleProvider
+from .oauth_responses import OAuthResponsesProvider
 
 
 def get_provider(config) -> BaseProvider:
@@ -16,6 +17,7 @@ def get_provider(config) -> BaseProvider:
         "anthropic": AnthropicProvider,
         "google": GoogleProvider,
         "openai_compatible": OpenAICompatibleProvider,
+        "oauth_responses": OAuthResponsesProvider,
     }
     
     provider_class = providers.get(config.provider)

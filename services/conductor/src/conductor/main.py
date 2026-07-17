@@ -50,6 +50,12 @@ from orchestra_core.protocol import (
     RevealEvent,
     SessionCreatedEvent,
 )
+from orchestra_core.oauth import (
+    AuthorizationDenied,
+    OAuthCredential,
+    OAuthError,
+    TokenStore,
+)
 from orchestra_core.session import ActionManager, SessionStore
 
 logging.basicConfig(
@@ -83,6 +89,7 @@ class AgentInfo(BaseModel):
     color: str
     available: bool = True
     custom_provider: bool = False
+    oauth_provider: Optional[str] = None
     avatar_url: Optional[str] = None
 
 
@@ -92,6 +99,12 @@ class ProviderOverride(BaseModel):
     base_url: str
     model_name: str
     api_key: Optional[str] = None
+
+
+class OAuthBacking(BaseModel):
+    """Back a persona with a subscription OAuth login (or clear it)."""
+    agent_id: str
+    provider: Optional[str] = None   # "xai" | "openai" | None to clear
 
 
 class ChatResponse(BaseModel):
@@ -113,7 +126,45 @@ class ChatSummary(BaseModel):
 
 # --- App state ---
 
-sessions = SessionStore(chats_dir=CHATS_DIR)
+TOKENS_FILE = CONDUCTOR_ROOT / ".oauth_tokens.json"
+
+import asyncio as _asyncio
+tokens = TokenStore()
+sessions = SessionStore(chats_dir=CHATS_DIR, token_store=tokens)
+_pending_logins: dict = {}   # provider -> PendingLogin (one live login per provider)
+
+
+def _persist_tokens() -> None:
+    """Write current credentials to a 0600 file (local single-user)."""
+    import json as _json
+    data = {}
+    for prov in ("xai", "openai"):
+        cred = tokens.credential(prov)
+        if cred:
+            data[prov] = {
+                "provider": cred.provider, "access_token": cred.access_token,
+                "refresh_token": cred.refresh_token, "expires_at": cred.expires_at,
+                "token_endpoint": cred.token_endpoint, "client_id": cred.client_id,
+                "scope": cred.scope, "extra": cred.extra,
+            }
+    TOKENS_FILE.write_text(_json.dumps(data))
+    try:
+        TOKENS_FILE.chmod(0o600)
+    except OSError:
+        pass
+
+
+def _load_tokens() -> None:
+    import json as _json
+    if not TOKENS_FILE.exists():
+        return
+    try:
+        data = _json.loads(TOKENS_FILE.read_text())
+    except Exception:
+        return
+    for prov, d in data.items():
+        tokens.load_credential(OAuthCredential(**d))
+    logger.info(f"Loaded persisted OAuth credentials: {list(data)}")
 
 KEY_ENV_NAMES = {
     "openai": "OPENAI_API_KEY",
@@ -151,6 +202,7 @@ def _cast_members(session, include_provenance: bool) -> list[CastMember]:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    _load_tokens()
     logger.info("Orchestra backend ready (sessions are created per client)")
     yield
 
@@ -191,8 +243,10 @@ async def get_agents():
             id=agent_id,
             name=sessions.persona_overrides.get(agent_id, {}).get("display_name") or c.name,
             role=c.role, color=c.color,
-            available=bool(c.model.api_key) or agent_id in sessions.provider_overrides,
+            available=(bool(c.model.api_key) or agent_id in sessions.provider_overrides
+                       or agent_id in sessions.oauth_overrides),
             custom_provider=agent_id in sessions.provider_overrides,
+            oauth_provider=sessions.oauth_overrides.get(agent_id),
             avatar_url=sessions.persona_overrides.get(agent_id, {}).get("avatar_url"),
         )
         for agent_id, c in configs.items()
@@ -530,6 +584,81 @@ async def reset_persona(agent_id: str):
         old.unlink()
     existed = sessions.clear_persona(agent_id)
     return {"status": "ok", "removed": existed}
+
+
+@app.post("/auth/{provider}/start")
+async def oauth_start(provider: str):
+    """Begin subscription sign-in. Returns the user code + verification URL to
+    display; the browser polls /auth/{provider}/poll until approved.
+
+    OpenAI's Codex path is best-effort and may violate OpenAI ToS (see docs);
+    the UI surfaces this. xAI is soft-endorsed for the shared-client pattern.
+    """
+    if provider not in ("xai", "openai"):
+        raise HTTPException(status_code=404, detail="Unknown provider")
+    try:
+        pending = await tokens.begin_login(provider)
+    except OAuthError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    _pending_logins[provider] = pending
+    return {
+        "provider": provider,
+        "user_code": pending.extra.get("user_code"),
+        "verification_uri": pending.extra.get("verification_uri"),
+        "interval": pending.interval,
+        "expires_in": int(pending.expires_at - datetime.now().timestamp()),
+    }
+
+
+@app.post("/auth/{provider}/poll")
+async def oauth_poll(provider: str):
+    """One poll step. Returns {status: pending|complete|denied|expired}."""
+    pending = _pending_logins.get(provider)
+    if pending is None:
+        raise HTTPException(status_code=409, detail="No login in progress")
+    try:
+        done = await tokens.poll_login(pending)
+    except AuthorizationDenied as e:
+        _pending_logins.pop(provider, None)
+        return {"status": "expired" if "expired" in str(e) else "denied"}
+    except OAuthError as e:
+        _pending_logins.pop(provider, None)
+        raise HTTPException(status_code=502, detail=str(e))
+    if done:
+        _pending_logins.pop(provider, None)
+        _persist_tokens()
+        return {"status": "complete", "account": tokens.status(provider)}
+    return {"status": "pending", "interval": pending.interval}
+
+
+@app.get("/auth/status")
+async def oauth_status():
+    """Which subscription logins are active (no token material returned)."""
+    return {p: tokens.status(p) for p in ("xai", "openai")}
+
+
+@app.post("/auth/{provider}/logout")
+async def oauth_logout(provider: str):
+    existed = tokens.logout(provider)
+    # drop any personas backed by this provider
+    for agent_id, prov in list(sessions.oauth_overrides.items()):
+        if prov == provider:
+            sessions.set_oauth_backing(agent_id, None)
+    _persist_tokens()
+    return {"status": "ok", "was_signed_in": existed}
+
+
+@app.post("/personas/backing")
+async def set_persona_backing(backing: OAuthBacking):
+    """Point a persona at a subscription login, or clear it (provider=null)."""
+    agent_id = _require_agent_id(backing.agent_id)
+    if backing.provider and backing.provider not in ("xai", "openai"):
+        raise HTTPException(status_code=422, detail="provider must be xai/openai/null")
+    if backing.provider and not tokens.is_signed_in(backing.provider):
+        raise HTTPException(status_code=400,
+                            detail=f"Not signed in to {backing.provider}")
+    sessions.set_oauth_backing(agent_id, backing.provider)
+    return {"status": "ok", "agent_id": agent_id, "provider": backing.provider}
 
 
 @app.post("/providers")

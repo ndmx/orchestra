@@ -49,8 +49,8 @@ class Orchestrator:
                     f"Scenario '{self.scenario.name}' casts unknown agent '{name}'"
                 )
             model = configs[name].model
-            # Custom endpoints (Ollama, LM Studio...) legitimately run keyless
-            if not model.api_key and model.provider != "openai_compatible":
+            # Custom endpoints (Ollama...) and OAuth-backed personas run keyless
+            if not model.api_key and model.provider not in ("openai_compatible", "oauth_responses"):
                 excluded.append(name)
                 continue
             if name == self.scenario.moderator:
