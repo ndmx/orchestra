@@ -256,3 +256,49 @@ def test_persona_can_be_backed_by_oauth(stubbed_cast, tmp_path):
     sessions.set_oauth_backing("rico", None)
     fresh = sessions.create()
     assert fresh.orchestrator.agents["rico"].config.model.provider == "xai"
+
+
+# --- cross-review regression tests (grok-4.5 + gpt-5.5) ---
+
+def test_force_refresh_bypasses_expiry_check():
+    refreshes = {"count": 0}
+    def handler(request):
+        refreshes["count"] += 1
+        return httpx.Response(200, json={"access_token": _jwt(int(time.time()) + 3600),
+                                         "refresh_token": "rotated"})
+    store = _store_with(handler)
+    store.load_credential(OAuthCredential(
+        "xai", _jwt(int(time.time()) + 3000), "r0", expires_at=time.time() + 3000,
+        token_endpoint="https://auth.x.ai/oauth2/token", client_id="c"))
+    asyncio.run(store.get_access_token("xai"))          # not expiring -> no refresh
+    assert refreshes["count"] == 0
+    asyncio.run(store.get_access_token("xai", force=True))   # force -> refresh
+    assert refreshes["count"] == 1
+
+
+def test_on_change_fires_after_refresh_and_logout():
+    calls = {"n": 0}
+    def handler(request):
+        return httpx.Response(200, json={"access_token": _jwt(int(time.time()) + 3600),
+                                         "refresh_token": "rotated"})
+    transport = httpx.MockTransport(handler)
+    store = TokenStore(http_factory=lambda: httpx.AsyncClient(transport=transport),
+                       on_change=lambda: calls.__setitem__("n", calls["n"] + 1))
+    store.load_credential(OAuthCredential(
+        "xai", _jwt(int(time.time()) + 5), "r0", expires_at=time.time() + 5,
+        token_endpoint="https://auth.x.ai/oauth2/token", client_id="c"))
+    asyncio.run(store.get_access_token("xai"))          # refresh -> persist
+    assert calls["n"] == 1
+    store.logout("xai")                                 # logout -> persist
+    assert calls["n"] == 2
+
+
+def test_token_getter_accepts_force():
+    store = _store_with(lambda r: httpx.Response(
+        200, json={"access_token": _jwt(int(time.time()) + 3600), "refresh_token": "r"}))
+    store.load_credential(OAuthCredential(
+        "xai", _jwt(int(time.time()) + 3000), "r0", expires_at=time.time() + 3000,
+        token_endpoint="https://auth.x.ai/oauth2/token", client_id="c"))
+    getter = store.token_getter("xai")
+    assert asyncio.run(getter())
+    assert asyncio.run(getter(force=True))

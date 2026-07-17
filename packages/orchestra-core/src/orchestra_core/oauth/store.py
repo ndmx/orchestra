@@ -39,10 +39,22 @@ class PendingLogin:
 
 
 class TokenStore:
-    def __init__(self, http_factory: Optional[Callable[[], httpx.AsyncClient]] = None):
+    def __init__(self, http_factory: Optional[Callable[[], httpx.AsyncClient]] = None,
+                 on_change: Optional[Callable[[], None]] = None):
         self._creds: dict[str, OAuthCredential] = {}
         self._locks: dict[str, asyncio.Lock] = {"xai": asyncio.Lock(), "openai": asyncio.Lock()}
         self._http_factory = http_factory or (lambda: httpx.AsyncClient(timeout=30.0))
+        # Fires after any credential mutation (login, refresh, logout) so the
+        # conductor can re-persist — critical because refresh ROTATES the
+        # refresh token; memory and disk must not diverge.
+        self._on_change = on_change
+
+    def _notify(self) -> None:
+        if self._on_change:
+            try:
+                self._on_change()
+            except Exception:
+                logger.exception("TokenStore on_change callback failed")
 
     # --- login ---
 
@@ -94,32 +106,43 @@ class TokenStore:
         self._creds[pending.provider] = cred
         pending.done = True
         logger.info(f"OAuth login complete: {pending.provider}")
+        self._notify()
         return True
 
     # --- token access (inference) ---
 
-    async def get_access_token(self, provider: str) -> str:
-        """Return a fresh access token, refreshing under a single-flight lock."""
+    async def get_access_token(self, provider: str, force: bool = False) -> str:
+        """Return a fresh access token, refreshing under a single-flight lock.
+
+        force=True refreshes even if the token isn't near expiry — used to
+        recover from a server-side 401 on a token whose JWT exp is still future
+        (revocation / invalidation).
+        """
         cred = self._creds.get(provider)
         if cred is None:
             raise ReloginRequired(f"not signed in to {provider}")
-        if not cred.is_expiring():
+        if not force and not cred.is_expiring():
             return cred.access_token
+        token_before = cred.access_token
         async with self._locks[provider]:
             cred = self._creds.get(provider)          # re-read after lock
             if cred is None:
                 raise ReloginRequired(f"not signed in to {provider}")
-            if not cred.is_expiring():
+            # Another caller may have already refreshed while we waited.
+            if not force and not cred.is_expiring():
                 return cred.access_token
+            if force and cred.access_token != token_before:
+                return cred.access_token              # someone else force-refreshed
             flow = self._flow(provider)
             async with self._http_factory() as http:
                 await flow.refresh(http, cred)
-            logger.info(f"Refreshed {provider} access token")
+            logger.info(f"Refreshed {provider} access token (force={force})")
+            self._notify()                            # persist the rotated token
             return cred.access_token
 
-    def token_getter(self, provider: str) -> Callable[[], "asyncio.Future[str]"]:
-        async def _get() -> str:
-            return await self.get_access_token(provider)
+    def token_getter(self, provider: str) -> Callable[..., "asyncio.Future[str]"]:
+        async def _get(force: bool = False) -> str:
+            return await self.get_access_token(provider, force=force)
         return _get
 
     # --- introspection / lifecycle ---
@@ -132,7 +155,10 @@ class TokenStore:
         return cred.redacted() if cred else None
 
     def logout(self, provider: str) -> bool:
-        return self._creds.pop(provider, None) is not None
+        existed = self._creds.pop(provider, None) is not None
+        if existed:
+            self._notify()
+        return existed
 
     def credential(self, provider: str) -> Optional[OAuthCredential]:
         return self._creds.get(provider)

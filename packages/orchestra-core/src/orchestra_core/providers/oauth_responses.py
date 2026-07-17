@@ -39,7 +39,9 @@ class OAuthResponsesProvider(BaseProvider):
 
     async def _client(self, force_refresh: bool = False) -> AsyncOpenAI:
         # Per-call client so the current (possibly just-refreshed) token is used.
-        token = await self._token_getter()
+        # force_refresh forces a token refresh even if the JWT isn't near expiry
+        # (recovers from a server-side 401 on an otherwise-unexpired token).
+        token = await self._token_getter(force=force_refresh)
         return AsyncOpenAI(
             api_key=token,
             base_url=self.config.base_url,
@@ -101,11 +103,11 @@ class OAuthResponsesProvider(BaseProvider):
                 action = self._classify(e)
                 if action == "refresh" and attempt == 1:
                     continue
+                # Raise typed auth/tier/quota errors (the agent turns them into a
+                # proper error event) instead of leaking them as fake speech.
                 if isinstance(action, Exception):
-                    yield f" [{type(action).__name__}: {str(action)[:60]}]"
-                    return
-                yield f" [interrupted: {str(e)[:50]}]"
-                return
+                    raise action
+                raise
 
     async def generate_with_search(self, system_prompt: str, messages: list[dict],
                                    search_query: Optional[str] = None) -> dict:

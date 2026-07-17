@@ -22,8 +22,10 @@ AVATARS_DIR.mkdir(parents=True, exist_ok=True)
 from dotenv import find_dotenv, load_dotenv
 load_dotenv(find_dotenv(usecwd=True))
 
+import asyncio
 import json
 import logging
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Optional
@@ -128,14 +130,17 @@ class ChatSummary(BaseModel):
 
 TOKENS_FILE = CONDUCTOR_ROOT / ".oauth_tokens.json"
 
-import asyncio as _asyncio
-tokens = TokenStore()
-sessions = SessionStore(chats_dir=CHATS_DIR, token_store=tokens)
-_pending_logins: dict = {}   # provider -> PendingLogin (one live login per provider)
+_pending_logins: dict = {}                       # provider -> PendingLogin
+_login_locks = {"xai": asyncio.Lock(), "openai": asyncio.Lock()}
 
 
 def _persist_tokens() -> None:
-    """Write current credentials to a 0600 file (local single-user)."""
+    """Atomically write current credentials to a 0600 file (local single-user).
+
+    Created 0600 from the first byte (never a world-readable window), written to
+    a temp file, then os.replace()d in — so a crash can't leave a partial file.
+    Fires on login, logout, AND every token refresh (rotation-safe).
+    """
     import json as _json
     data = {}
     for prov in ("xai", "openai"):
@@ -147,11 +152,11 @@ def _persist_tokens() -> None:
                 "token_endpoint": cred.token_endpoint, "client_id": cred.client_id,
                 "scope": cred.scope, "extra": cred.extra,
             }
-    TOKENS_FILE.write_text(_json.dumps(data))
-    try:
-        TOKENS_FILE.chmod(0o600)
-    except OSError:
-        pass
+    tmp = TOKENS_FILE.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:                 # context manager owns fd close
+        f.write(_json.dumps(data))
+    os.replace(tmp, TOKENS_FILE)                  # atomic swap-in
 
 
 def _load_tokens() -> None:
@@ -161,10 +166,23 @@ def _load_tokens() -> None:
     try:
         data = _json.loads(TOKENS_FILE.read_text())
     except Exception:
+        logger.warning("OAuth token file unreadable/corrupt; ignoring")
         return
+    if not isinstance(data, dict):
+        return
+    loaded = []
     for prov, d in data.items():
-        tokens.load_credential(OAuthCredential(**d))
-    logger.info(f"Loaded persisted OAuth credentials: {list(data)}")
+        try:
+            tokens.load_credential(OAuthCredential(**d))   # schema-corrupt entry
+            loaded.append(prov)                            # must not crash startup
+        except (TypeError, KeyError) as e:
+            logger.warning(f"Skipping corrupt OAuth credential for {prov}: {e}")
+    if loaded:
+        logger.info(f"Loaded persisted OAuth credentials: {loaded}")
+
+
+tokens = TokenStore(on_change=_persist_tokens)
+sessions = SessionStore(chats_dir=CHATS_DIR, token_store=tokens)
 
 KEY_ENV_NAMES = {
     "openai": "OPENAI_API_KEY",
@@ -596,11 +614,18 @@ async def oauth_start(provider: str):
     """
     if provider not in ("xai", "openai"):
         raise HTTPException(status_code=404, detail="Unknown provider")
-    try:
-        pending = await tokens.begin_login(provider)
-    except OAuthError as e:
-        raise HTTPException(status_code=502, detail=str(e))
-    _pending_logins[provider] = pending
+    async with _login_locks[provider]:
+        # Reuse an in-flight, unexpired login instead of racing two device codes
+        # (two tabs would otherwise get different codes and neither completes).
+        existing = _pending_logins.get(provider)
+        if existing and not existing.done and time.time() < existing.expires_at:
+            pending = existing
+        else:
+            try:
+                pending = await tokens.begin_login(provider)
+            except OAuthError as e:
+                raise HTTPException(status_code=502, detail=str(e))
+            _pending_logins[provider] = pending
     return {
         "provider": provider,
         "user_code": pending.extra.get("user_code"),

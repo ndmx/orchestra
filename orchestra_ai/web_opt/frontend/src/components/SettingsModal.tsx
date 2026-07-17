@@ -5,10 +5,14 @@ import { motion, AnimatePresence } from 'framer-motion'
 import {
   X, Key, Upload, Download, Eye, EyeOff, Check, AlertCircle, FileText,
   Server, Trash2, Plus, Users, RotateCcw, Loader2, Wand2, Save,
+  LogIn, LogOut, Copy, ExternalLink, Shield,
 } from 'lucide-react'
 import { useApiKeys } from '@/contexts/ApiKeysContext'
 import { useTheme } from '@/contexts/ThemeContext'
 import { resolveAgentAvatar, isRemoteAvatar } from '@/lib/agentAvatar'
+
+/** Subscription OAuth providers supported by the backend */
+export type OAuthProvider = 'xai' | 'openai'
 
 export interface AgentInfo {
   id: string
@@ -19,6 +23,44 @@ export interface AgentInfo {
   custom_provider: boolean
   /** Relative URL on the API host when set; null uses built-in avatar */
   avatar_url?: string | null
+  /** Which subscription backs this persona, if any */
+  oauth_provider?: string | null
+}
+
+interface AuthAccount {
+  provider: string
+  expires_at?: string
+  scope?: string
+  has_refresh?: boolean
+}
+
+interface AuthStatus {
+  xai: AuthAccount | null
+  openai: AuthAccount | null
+}
+
+interface DeviceCodeStart {
+  provider: string
+  user_code: string
+  verification_uri: string
+  interval: number
+  expires_in: number
+}
+
+interface DeviceCodePoll {
+  status: 'pending' | 'complete' | 'denied' | 'expired'
+  interval?: number
+  account?: AuthAccount
+}
+
+/** In-progress device-code login for one provider */
+interface LoginFlow {
+  provider: OAuthProvider
+  userCode: string
+  verificationUri: string
+  interval: number
+  expiresAt: number
+  error: string | null
 }
 
 export interface ProviderOverrideInfo {
@@ -63,6 +105,41 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
   const [personaErrors, setPersonaErrors] = useState<Record<string, string | null>>({})
   const [personaSuccess, setPersonaSuccess] = useState<Record<string, string | null>>({})
   const avatarFileRefs = useRef<Record<string, HTMLInputElement | null>>({})
+
+  // Subscription OAuth sign-in
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null)
+  const [authStatusLoading, setAuthStatusLoading] = useState(false)
+  const [authBusy, setAuthBusy] = useState<Partial<Record<OAuthProvider, string | null>>>({})
+  const [authError, setAuthError] = useState<Partial<Record<OAuthProvider, string | null>>>({})
+  const [loginFlow, setLoginFlow] = useState<LoginFlow | null>(null)
+  const [loginRemainingSec, setLoginRemainingSec] = useState(0)
+  const [codeCopied, setCodeCopied] = useState(false)
+  const loginPollRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const loginActiveRef = useRef(false)
+
+  const oauthProviders: {
+    id: OAuthProvider
+    name: string
+    note: string
+    caution?: boolean
+    color: string
+  }[] = [
+    {
+      id: 'xai',
+      name: 'xAI (SuperGrok / X Premium+)',
+      note:
+        "Uses your SuperGrok / X Premium+ subscription. Standard SuperGrok tiers may be denied API access (you'd see a 'tier' error) — an API key still works.",
+      color: '#000000',
+    },
+    {
+      id: 'openai',
+      name: 'OpenAI (ChatGPT Plus/Pro)',
+      note:
+        "⚠ Uses the Codex backend via your ChatGPT plan. This reuses the public Codex client and may violate OpenAI's Terms of Service; it can stop working without notice. API keys are the supported path.",
+      caution: true,
+      color: '#10A37F',
+    },
+  ]
 
   const providers = [
     {
@@ -124,18 +201,82 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
     }
   }, [])
 
+  const fetchAuthStatus = useCallback(async () => {
+    setAuthStatusLoading(true)
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/auth/status`)
+      if (!res.ok) return
+      const data: AuthStatus = await res.json()
+      setAuthStatus({
+        xai: data.xai ?? null,
+        openai: data.openai ?? null,
+      })
+    } catch (error) {
+      console.error('Failed to fetch auth status:', error)
+    } finally {
+      setAuthStatusLoading(false)
+    }
+  }, [])
+
+  const clearLoginPoll = useCallback(() => {
+    if (loginPollRef.current) {
+      clearTimeout(loginPollRef.current)
+      loginPollRef.current = null
+    }
+  }, [])
+
+  const cancelLoginFlow = useCallback(() => {
+    loginActiveRef.current = false
+    clearLoginPoll()
+    setLoginFlow(null)
+    setLoginRemainingSec(0)
+    setCodeCopied(false)
+  }, [clearLoginPoll])
+
   useEffect(() => {
     if (isOpen) {
       setLocalKeys(apiKeys)
       fetchAgents()
+      fetchAuthStatus()
       setProviderError(null)
       setProviderSuccess(null)
       setPersonaErrors({})
       setPersonaSuccess({})
       setAvatarPrompts({})
       setPersonaBusy({})
+      setAuthError({})
+      setAuthBusy({})
+    } else {
+      cancelLoginFlow()
     }
-  }, [isOpen, apiKeys, fetchAgents])
+  }, [isOpen, apiKeys, fetchAgents, fetchAuthStatus, cancelLoginFlow])
+
+  // Countdown for device-code expiry
+  useEffect(() => {
+    if (!loginFlow || loginFlow.error) return
+    const tick = () => {
+      const remaining = Math.max(0, Math.ceil((loginFlow.expiresAt - Date.now()) / 1000))
+      setLoginRemainingSec(remaining)
+      if (remaining <= 0 && loginActiveRef.current) {
+        loginActiveRef.current = false
+        clearLoginPoll()
+        setLoginFlow((prev) =>
+          prev ? { ...prev, error: 'Code expired. Please try again.' } : null,
+        )
+      }
+    }
+    tick()
+    const id = setInterval(tick, 1000)
+    return () => clearInterval(id)
+  }, [loginFlow, clearLoginPoll])
+
+  // Cleanup poll timer on unmount
+  useEffect(() => {
+    return () => {
+      loginActiveRef.current = false
+      clearLoginPoll()
+    }
+  }, [clearLoginPoll])
 
   const setBusy = (agentId: string, action: string | null) => {
     setPersonaBusy((prev) => ({ ...prev, [agentId]: action }))
@@ -173,6 +314,211 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
     await fetchAgents()
     onAgentsChanged?.()
   }
+
+  const schedulePoll = useCallback(
+    (provider: OAuthProvider, intervalSec: number) => {
+      clearLoginPoll()
+      const delay = Math.max(1, intervalSec) * 1000
+      loginPollRef.current = setTimeout(async () => {
+        if (!loginActiveRef.current) return
+        try {
+          const res = await fetch(
+            `${process.env.NEXT_PUBLIC_API_URL}/auth/${provider}/poll`,
+            { method: 'POST' },
+          )
+          if (!loginActiveRef.current) return
+
+          if (res.status === 409) {
+            loginActiveRef.current = false
+            setLoginFlow((prev) =>
+              prev ? { ...prev, error: 'No login in progress. Please try again.' } : null,
+            )
+            return
+          }
+
+          if (!res.ok) {
+            const detail = await parseErrorDetail(res)
+            if (!loginActiveRef.current) return
+            // Keep polling on transient errors unless it's clearly fatal
+            if (res.status >= 500) {
+              schedulePoll(provider, intervalSec)
+              return
+            }
+            loginActiveRef.current = false
+            setLoginFlow((prev) =>
+              prev ? { ...prev, error: detail || `Poll failed (HTTP ${res.status})` } : null,
+            )
+            return
+          }
+
+          const data: DeviceCodePoll = await res.json()
+          if (!loginActiveRef.current) return
+
+          if (data.status === 'pending') {
+            const nextInterval = data.interval ?? intervalSec
+            setLoginFlow((prev) => {
+              if (!prev) return null
+              if (prev.interval === nextInterval) return prev
+              return { ...prev, interval: nextInterval }
+            })
+            schedulePoll(provider, nextInterval)
+            return
+          }
+
+          if (data.status === 'complete') {
+            loginActiveRef.current = false
+            clearLoginPoll()
+            setLoginFlow(null)
+            setLoginRemainingSec(0)
+            setAuthError((prev) => ({ ...prev, [provider]: null }))
+            await fetchAuthStatus()
+            await fetchAgents()
+            onAgentsChanged?.()
+            return
+          }
+
+          // denied | expired
+          loginActiveRef.current = false
+          clearLoginPoll()
+          const msg =
+            data.status === 'denied'
+              ? 'Authorization denied. You can try again.'
+              : 'Code expired. Please try again.'
+          setLoginFlow((prev) => (prev ? { ...prev, error: msg } : null))
+        } catch (error) {
+          if (!loginActiveRef.current) return
+          console.error('Auth poll failed:', error)
+          // Retry on network blips
+          schedulePoll(provider, intervalSec)
+        }
+      }, delay)
+    },
+    [clearLoginPoll, fetchAuthStatus, fetchAgents, onAgentsChanged],
+  )
+
+  const handleStartLogin = async (provider: OAuthProvider) => {
+    cancelLoginFlow()
+    setAuthBusy((prev) => ({ ...prev, [provider]: 'start' }))
+    setAuthError((prev) => ({ ...prev, [provider]: null }))
+    try {
+      const res = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL}/auth/${provider}/start`,
+        { method: 'POST' },
+      )
+      if (!res.ok) throw new Error(await parseErrorDetail(res))
+      const data: DeviceCodeStart = await res.json()
+      const expiresAt = Date.now() + Math.max(1, data.expires_in) * 1000
+      const interval = Math.max(1, data.interval || 5)
+      loginActiveRef.current = true
+      setLoginFlow({
+        provider,
+        userCode: data.user_code,
+        verificationUri: data.verification_uri,
+        interval,
+        expiresAt,
+        error: null,
+      })
+      setLoginRemainingSec(Math.max(0, data.expires_in))
+      schedulePoll(provider, interval)
+    } catch (error) {
+      console.error('Failed to start auth:', error)
+      setAuthError((prev) => ({
+        ...prev,
+        [provider]: error instanceof Error ? error.message : 'Failed to start sign-in',
+      }))
+    } finally {
+      setAuthBusy((prev) => ({ ...prev, [provider]: null }))
+    }
+  }
+
+  const handleLogout = async (provider: OAuthProvider) => {
+    if (loginFlow?.provider === provider) cancelLoginFlow()
+    setAuthBusy((prev) => ({ ...prev, [provider]: 'logout' }))
+    setAuthError((prev) => ({ ...prev, [provider]: null }))
+    try {
+      const res = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL}/auth/${provider}/logout`,
+        { method: 'POST' },
+      )
+      if (!res.ok) throw new Error(await parseErrorDetail(res))
+      await fetchAuthStatus()
+      await fetchAgents()
+      onAgentsChanged?.()
+    } catch (error) {
+      console.error('Failed to logout:', error)
+      setAuthError((prev) => ({
+        ...prev,
+        [provider]: error instanceof Error ? error.message : 'Failed to sign out',
+      }))
+    } finally {
+      setAuthBusy((prev) => ({ ...prev, [provider]: null }))
+    }
+  }
+
+  const handleCopyUserCode = async () => {
+    if (!loginFlow?.userCode) return
+    try {
+      await navigator.clipboard.writeText(loginFlow.userCode)
+      setCodeCopied(true)
+      setTimeout(() => setCodeCopied(false), 2000)
+    } catch {
+      // Fallback for restricted clipboard
+      try {
+        const ta = document.createElement('textarea')
+        ta.value = loginFlow.userCode
+        ta.style.position = 'fixed'
+        ta.style.left = '-9999px'
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand('copy')
+        document.body.removeChild(ta)
+        setCodeCopied(true)
+        setTimeout(() => setCodeCopied(false), 2000)
+      } catch {
+        setAuthError((prev) => ({
+          ...prev,
+          [loginFlow.provider]: 'Could not copy code',
+        }))
+      }
+    }
+  }
+
+  const handleSetBacking = async (
+    agentId: string,
+    provider: OAuthProvider | null,
+  ) => {
+    setBusy(agentId, 'backing')
+    setErr(agentId, null)
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/personas/backing`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ agent_id: agentId, provider }),
+      })
+      if (!res.ok) throw new Error(await parseErrorDetail(res))
+      await afterPersonaChange(
+        agentId,
+        provider === 'xai'
+          ? 'Backed by xAI login'
+          : provider === 'openai'
+            ? 'Backed by OpenAI login'
+            : 'Using default provider',
+      )
+    } catch (error) {
+      console.error('Failed to set persona backing:', error)
+      setErr(agentId, error instanceof Error ? error.message : 'Failed to set backing')
+    } finally {
+      setBusy(agentId, null)
+    }
+  }
+
+  const formatRemaining = (sec: number) => {
+    const m = Math.floor(sec / 60)
+    const s = sec % 60
+    return `${m}:${s.toString().padStart(2, '0')}`
+  }
+
+  const isSignedIn = (provider: OAuthProvider) => !!authStatus?.[provider]
 
   const handleRenamePersona = async (agentId: string) => {
     const draft = (nameDrafts[agentId] ?? '').trim()
@@ -613,6 +959,199 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
               ))}
             </div>
 
+            {/* Subscription Sign-In (device-code OAuth) */}
+            <div className="space-y-4 pt-2 border-t border-[var(--theme-border)]">
+              <div className="flex items-start gap-2">
+                <Shield className="w-4 h-4 text-[var(--theme-accent)] mt-0.5 flex-shrink-0" />
+                <div>
+                  <h3
+                    className="text-sm font-semibold text-[var(--theme-text)]"
+                    style={{
+                      textTransform:
+                        theme === 'mission-control' || theme === 'cyberpunk' ? 'uppercase' : 'none',
+                      letterSpacing:
+                        theme === 'mission-control' || theme === 'cyberpunk' ? '0.08em' : 'normal',
+                    }}
+                  >
+                    Subscription Sign-In
+                  </h3>
+                  <p className="text-[11px] text-[var(--theme-text-dim)] mt-1 leading-relaxed">
+                    Use a SuperGrok or ChatGPT subscription instead of (or alongside) API keys.
+                    Sign in with a one-time code, then assign a login as persona backing under Cast.
+                  </p>
+                </div>
+              </div>
+
+              {authStatusLoading && !authStatus && (
+                <p className="text-xs text-[var(--theme-text-dim)] flex items-center gap-2">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  Checking sign-in status…
+                </p>
+              )}
+
+              <div className="space-y-3">
+                {oauthProviders.map((op) => {
+                  const signedIn = isSignedIn(op.id)
+                  const busy = authBusy[op.id]
+                  const rowError = authError[op.id]
+                  const flow = loginFlow?.provider === op.id ? loginFlow : null
+
+                  return (
+                    <div key={op.id} className="theme-card p-4 space-y-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <div
+                              className="w-3 h-3 rounded-full flex-shrink-0"
+                              style={{ backgroundColor: op.color }}
+                            />
+                            <span className="text-sm font-medium text-[var(--theme-text)]">
+                              {op.name}
+                            </span>
+                          </div>
+                          <p
+                            className={`text-[11px] mt-1.5 leading-relaxed ${
+                              op.caution
+                                ? 'text-amber-400/90'
+                                : 'text-[var(--theme-text-dim)]'
+                            }`}
+                          >
+                            {op.note}
+                          </p>
+                        </div>
+
+                        {signedIn && !flow ? (
+                          <div className="flex flex-col items-end gap-2 flex-shrink-0">
+                            <span className="inline-flex items-center gap-1.5 text-xs text-green-500 font-medium">
+                              <Check className="w-3.5 h-3.5" />
+                              Connected
+                            </span>
+                            <button
+                              type="button"
+                              disabled={!!busy}
+                              onClick={() => handleLogout(op.id)}
+                              className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5 disabled:opacity-50"
+                            >
+                              {busy === 'logout' ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <LogOut className="w-3.5 h-3.5" />
+                              )}
+                              Sign out
+                            </button>
+                          </div>
+                        ) : !flow ? (
+                          <button
+                            type="button"
+                            disabled={!!busy || !!loginFlow}
+                            onClick={() => handleStartLogin(op.id)}
+                            className="btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5 disabled:opacity-50 flex-shrink-0"
+                          >
+                            {busy === 'start' ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <LogIn className="w-3.5 h-3.5" />
+                            )}
+                            Sign in
+                          </button>
+                        ) : null}
+                      </div>
+
+                      {/* Device-code flow card */}
+                      {flow && (
+                        <div className="rounded border border-[var(--theme-border)] bg-[var(--theme-bg)]/50 p-3 space-y-3">
+                          {!flow.error ? (
+                            <>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--theme-text-dim)]">
+                                  Enter this code
+                                </span>
+                                <span className="text-[10px] font-mono text-[var(--theme-text-dim)]">
+                                  {loginRemainingSec > 0
+                                    ? `Expires in ${formatRemaining(loginRemainingSec)}`
+                                    : 'Expired'}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-center gap-2">
+                                <code className="text-2xl sm:text-3xl font-mono font-bold tracking-[0.2em] text-[var(--theme-text)] select-all">
+                                  {flow.userCode}
+                                </code>
+                                <button
+                                  type="button"
+                                  onClick={handleCopyUserCode}
+                                  className="btn-secondary p-2 flex-shrink-0"
+                                  title="Copy code"
+                                >
+                                  {codeCopied ? (
+                                    <Check className="w-4 h-4 text-green-500" />
+                                  ) : (
+                                    <Copy className="w-4 h-4" />
+                                  )}
+                                </button>
+                              </div>
+                              <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:justify-between">
+                                <a
+                                  href={flow.verificationUri}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-xs text-[var(--theme-accent)] hover:underline inline-flex items-center gap-1.5"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                  Open verification page
+                                </a>
+                                <span className="text-xs text-[var(--theme-text-dim)] inline-flex items-center gap-1.5">
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  Waiting for approval…
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={cancelLoginFlow}
+                                className="btn-secondary w-full py-1.5 text-xs"
+                              >
+                                Cancel
+                              </button>
+                            </>
+                          ) : (
+                            <div className="space-y-2">
+                              <p className="text-xs text-red-400 flex items-center gap-1.5">
+                                <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                                {flow.error}
+                              </p>
+                              <div className="flex gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartLogin(op.id)}
+                                  className="btn-secondary flex-1 py-1.5 text-xs flex items-center justify-center gap-1.5"
+                                >
+                                  <LogIn className="w-3.5 h-3.5" />
+                                  Retry
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={cancelLoginFlow}
+                                  className="btn-secondary flex-1 py-1.5 text-xs"
+                                >
+                                  Dismiss
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {rowError && !flow && (
+                        <p className="text-xs text-red-400 flex items-center gap-1.5">
+                          <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                          {rowError}
+                        </p>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+
             {/* Cast — persona names & avatars */}
             <div className="space-y-4 pt-2 border-t border-[var(--theme-border)]">
               <div className="flex items-start gap-2">
@@ -665,7 +1204,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
                         </div>
 
                         <div className="flex-1 min-w-0 space-y-2">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <span
                               className="w-2 h-2 rounded-full flex-shrink-0"
                               style={{ backgroundColor: persona.color }}
@@ -676,6 +1215,16 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
                             {remote && (
                               <span className="text-[8px] font-mono text-[var(--theme-accent)] uppercase">
                                 custom
+                              </span>
+                            )}
+                            {persona.oauth_provider === 'xai' && (
+                              <span className="text-[8px] font-mono px-1.5 py-0.5 rounded bg-green-500/15 text-green-500 uppercase tracking-wide">
+                                via xAI login
+                              </span>
+                            )}
+                            {persona.oauth_provider === 'openai' && (
+                              <span className="text-[8px] font-mono px-1.5 py-0.5 rounded bg-green-500/15 text-green-500 uppercase tracking-wide">
+                                via OpenAI login
                               </span>
                             )}
                           </div>
@@ -710,6 +1259,43 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
                               )}
                               Save
                             </button>
+                          </div>
+
+                          {/* Subscription backing */}
+                          <div className="space-y-1">
+                            <label className="text-[10px] font-mono uppercase tracking-wider text-[var(--theme-text-dim)]">
+                              Backing
+                            </label>
+                            <div className="flex items-center gap-2">
+                              <select
+                                value={
+                                  persona.oauth_provider === 'xai' ||
+                                  persona.oauth_provider === 'openai'
+                                    ? persona.oauth_provider
+                                    : ''
+                                }
+                                disabled={isBusy}
+                                onChange={(e) => {
+                                  const v = e.target.value
+                                  handleSetBacking(
+                                    persona.id,
+                                    v === 'xai' || v === 'openai' ? v : null,
+                                  )
+                                }}
+                                className="theme-input flex-1 text-xs min-w-0 disabled:opacity-50"
+                              >
+                                <option value="">Default</option>
+                                <option value="xai" disabled={!isSignedIn('xai')}>
+                                  xAI login{!isSignedIn('xai') ? ' (sign in first)' : ''}
+                                </option>
+                                <option value="openai" disabled={!isSignedIn('openai')}>
+                                  OpenAI login{!isSignedIn('openai') ? ' (sign in first)' : ''}
+                                </option>
+                              </select>
+                              {busy === 'backing' && (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--theme-text-dim)] flex-shrink-0" />
+                              )}
+                            </div>
                           </div>
                         </div>
                       </div>
