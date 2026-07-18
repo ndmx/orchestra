@@ -28,6 +28,7 @@ class Orchestrator:
         scenario: "str | Scenario" = "podcast_panel",
         cast_filter: Optional[list[str]] = None,
         memory_briefs: Optional[dict] = None,
+        persona_overlays: Optional[dict] = None,
     ):
         """cast_filter limits the show to a subset of the scenario's cast.
 
@@ -38,6 +39,7 @@ class Orchestrator:
         persona's system prompt (what they remember about the guest / prior shows).
         """
         memory_briefs = memory_briefs or {}
+        persona_overlays = persona_overlays or {}
         self.scenario = load_scenario(scenario)
         configs = agent_configs if agent_configs is not None else get_agent_configs()
 
@@ -62,9 +64,15 @@ class Orchestrator:
                 agent = UnifiedAlexAgent(configs[name])
             else:
                 agent = Agent(configs[name])
+            # Keep a pristine base so live refreshes can swap the appended blocks
+            # (memory brief + persona overlay) without re-reading the prompt file.
+            agent._base_system_prompt = agent.system_prompt
             brief = memory_briefs.get(name)
             if brief:
                 agent.system_prompt += brief   # inject what this persona remembers
+            overlay = persona_overlays.get(name)
+            if overlay:
+                agent.system_prompt += overlay   # inject who this persona has become
             agents[name] = agent
 
         if not agents:

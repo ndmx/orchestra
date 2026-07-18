@@ -66,6 +66,18 @@ class MemoryStore:
             return True
         return False
 
+    async def save_if_current(self, memory: RoomMemory, expected_generation: int) -> bool:
+        """Persist a whole RoomMemory, but only if the room wasn't cleared meanwhile.
+
+        Used for out-of-band writes (e.g. self-tune proposals) that already hold the
+        object; skips the write if a clear() bumped the generation.
+        """
+        async with self._lock(memory.room_id):
+            if self.generation(memory.room_id) != expected_generation:
+                return False
+            self.save(memory)
+            return True
+
     async def apply_and_save(self, room_id: str, update: dict, timestamp: str,
                              expected_generation: int) -> RoomMemory | None:
         """Reload the room, fold in `update`, and persist — atomically per room.

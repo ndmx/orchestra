@@ -207,12 +207,12 @@ def test_live_briefs_refresh_without_duplicating(stubbed_cast, tmp_path):
     base = elena.system_prompt
 
     s.memory.apply_update({"guest_facts_add": ["Guest ships on Fridays"]}, "t")
-    s._refresh_live_briefs()
+    s._refresh_live_prompt()
     assert "ships on Fridays" in elena.system_prompt
     assert elena.system_prompt.count("## What You Remember") == 1
 
     s.memory.apply_update({"guest_facts_add": ["Guest likes jazz"]}, "t")
-    s._refresh_live_briefs()
+    s._refresh_live_prompt()
     assert "jazz" in elena.system_prompt
     assert elena.system_prompt.count("## What You Remember") == 1   # still one block
     assert elena.system_prompt.startswith(base.split("## What You Remember")[0])

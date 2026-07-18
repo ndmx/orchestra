@@ -618,6 +618,58 @@ async def reset_persona(agent_id: str):
     return {"status": "ok", "removed": existed}
 
 
+class PersonaTuning(BaseModel):
+    """Set how a persona's traits are governed.
+
+    mode: default | user | self_tune. In user mode, `overlay` is the operator-
+    authored trait/stance text. In self_tune mode the persona proposes its own
+    adjustments after each show, which the operator approves.
+    """
+    mode: Optional[str] = None
+    overlay: Optional[str] = None
+
+
+class ProposalDecision(BaseModel):
+    approve: bool
+
+
+@app.get("/personas/tuning")
+async def get_persona_tuning():
+    """Per-persona tuning state (mode, active overlay, pending proposal)."""
+    return {"tuning": sessions.persona_tuning_state()}
+
+
+@app.post("/personas/{agent_id}/tuning")
+async def set_persona_tuning(agent_id: str, body: PersonaTuning):
+    agent_id = _require_agent_id(agent_id)
+    if sessions.memory_store is None:
+        raise HTTPException(status_code=400, detail="Season memory is disabled")
+    if body.mode is not None and body.mode not in ("default", "user", "self_tune"):
+        raise HTTPException(status_code=422, detail="mode: default|user|self_tune")
+    overlay = None if body.overlay is None else body.overlay.strip()[:600]
+    try:
+        ok = await sessions.set_persona_tuning(agent_id, mode=body.mode, overlay=overlay)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    if not ok:
+        raise HTTPException(status_code=409, detail="Memory changed underneath; retry")
+    return {"status": "ok", "agent_id": agent_id,
+            "tuning": sessions.persona_tuning_state().get(agent_id)}
+
+
+@app.post("/personas/{agent_id}/tuning/resolve")
+async def resolve_persona_tuning(agent_id: str, body: ProposalDecision):
+    """Approve (proposal becomes the active overlay) or reject a self-tune proposal."""
+    agent_id = _require_agent_id(agent_id)
+    if sessions.memory_store is None:
+        raise HTTPException(status_code=400, detail="Season memory is disabled")
+    resolved = await sessions.resolve_persona_proposal(agent_id, body.approve)
+    if not resolved:
+        raise HTTPException(status_code=404, detail="No pending proposal for this persona")
+    return {"status": "ok", "agent_id": agent_id, "approved": body.approve,
+            "tuning": sessions.persona_tuning_state().get(agent_id)}
+
+
 @app.post("/auth/{provider}/start")
 async def oauth_start(provider: str):
     """Begin subscription sign-in. Returns the user code + verification URL to

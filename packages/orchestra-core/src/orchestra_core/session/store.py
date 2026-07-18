@@ -42,7 +42,8 @@ def _oauth_model_config(provider: str, token_store) -> ModelConfig:
         extra_headers=extra,
     )
 from ..keystore import KeyStore
-from ..memory import MemoryStore, RoomMemory, summarize_episode
+from ..memory import (MemoryStore, RoomMemory, propose_persona_tuning,
+                      summarize_episode)
 from ..orchestration import Orchestrator
 from .manager import ActionManager
 
@@ -109,11 +110,13 @@ class Session:
                         configs[agent_id],
                         model=_oauth_model_config(prov, self.token_store))
             briefs = {aid: self.memory.brief_for(aid) for aid in configs}
+            overlays = {aid: self.memory.persona_overlay_for(aid) for aid in configs}
             self._orchestrator = Orchestrator(
                 agent_configs=configs,
                 scenario=self.scenario,
                 cast_filter=self.cast_filter,
                 memory_briefs={k: v for k, v in briefs.items() if v},
+                persona_overlays={k: v for k, v in overlays.items() if v},
             )
         return self._orchestrator
 
@@ -135,21 +138,25 @@ class Session:
         keyed = [a for a in agents if not is_metered(a)]
         return (keyed[0] if keyed else agents[0]).provider
 
-    def _refresh_live_briefs(self) -> None:
-        """Re-inject current memory into the live agents' system prompts.
+    def _refresh_live_prompt(self) -> None:
+        """Re-inject current memory + persona overlay into live agents' prompts.
 
-        Memory is normally injected only at orchestrator build. Without this, a
-        second show in the *same* session would still carry the pre-show-1 brief.
-        We strip any prior brief at its marker and re-append the fresh one, so it
-        stays idempotent across repeated updates.
+        Both are normally injected only at orchestrator build. Without this, a
+        second show in the *same* session would carry the pre-show state. We
+        rebuild each prompt from its pristine base, so it stays idempotent across
+        repeated updates (approvals, new memory, mode changes).
         """
         if self._orchestrator is None:
             return
-        marker = "\n\n---\n\n## What You Remember"
         for aid, agent in self._orchestrator.agents.items():
-            base = agent.system_prompt.split(marker, 1)[0]
-            brief = self.memory.brief_for(aid)
-            agent.system_prompt = base + brief if brief else base
+            base = getattr(agent, "_base_system_prompt", agent.system_prompt)
+            agent.system_prompt = (
+                base + self.memory.brief_for(aid) + self.memory.persona_overlay_for(aid)
+            )
+
+    def refresh_persona_overlays(self) -> None:
+        """Public hook: re-inject persona overlays after a mode change / approval."""
+        self._refresh_live_prompt()
 
     async def update_memory(self, log_snapshot: Optional[list] = None) -> bool:
         """After a show, summarize the transcript into room memory and persist.
@@ -186,9 +193,37 @@ class Session:
             return False   # cleared mid-update; wipe stays honest
         self.memory = result
         self._summarized_turns = len(log)
-        self._refresh_live_briefs()
+        await self._propose_self_tuning(new_turns, provider)
+        self._refresh_live_prompt()
         logger.info(f"Room '{self.room_id}' memory updated ({len(self.memory.episodes)} episodes)")
         return True
+
+    async def _propose_self_tuning(self, new_turns: list, provider) -> None:
+        """For personas in self_tune mode, ask each for one self-adjustment proposal.
+
+        Proposals are stored (awaiting the user's approval) and persisted; they do
+        NOT take effect until approved. Bounded to self-tuning personas only, so a
+        default cast adds zero extra calls. Best-effort — failures are ignored.
+        """
+        if self._orchestrator is None:
+            return
+        tuning_ids = [aid for aid in self._orchestrator.agents
+                      if self.memory.persona_mode(aid) == "self_tune"]
+        if not tuning_ids:
+            return
+        expected_gen = self.memory_store.generation(self.room_id)
+        dirty = False
+        for aid in tuning_ids:
+            agent = self._orchestrator.agents[aid]
+            current = (self.memory.persona_tuning.get(aid) or {}).get("overlay", "")
+            proposal = await propose_persona_tuning(
+                provider.generate, agent.name, agent.role, current,
+                new_turns, datetime.now().isoformat(),
+            )
+            if proposal and self.memory.propose_self_tune(aid, proposal):
+                dirty = True
+        if dirty:
+            await self.memory_store.save_if_current(self.memory, expected_gen)
 
     def rebuild(self) -> None:
         """Drop the orchestrator so the next use rebuilds with current keys.
@@ -350,6 +385,52 @@ class SessionStore:
         for session in self._sessions.values():
             session.reset()
         return len(self._sessions)
+
+    # --- persona self-tuning (room-level, persisted) ---
+
+    async def _mutate_room_memory(self, apply) -> bool:
+        """Load room memory, apply a mutation, persist under the generation guard,
+        then re-sync every live session's memory and refresh its prompts in place
+        (so a persona voice change lands mid-sitting without dropping the show).
+        """
+        if self.memory_store is None:
+            return False
+        gen = self.memory_store.generation(self.room_id)
+        mem = self.memory_store.load(self.room_id)
+        apply(mem)
+        if not await self.memory_store.save_if_current(mem, gen):
+            return False
+        for session in self._sessions.values():
+            session.memory = self.memory_store.load(self.room_id)
+            if session.started:
+                session.refresh_persona_overlays()
+        return True
+
+    async def set_persona_tuning(self, agent_id: str, mode: Optional[str] = None,
+                                 overlay: Optional[str] = None) -> bool:
+        """Set a persona's tuning mode and/or operator overlay (an overlay implies
+        user mode). Raises ValueError for an unknown persona or bad mode."""
+        def apply(mem: RoomMemory) -> None:
+            if overlay is not None:
+                mem.set_user_overlay(agent_id, overlay)
+            if mode is not None:
+                mem.set_persona_mode(agent_id, mode)
+        return await self._mutate_room_memory(apply)
+
+    async def resolve_persona_proposal(self, agent_id: str, approve: bool) -> bool:
+        """Approve or reject a persona's pending self-tune proposal."""
+        outcome = {"resolved": False}
+
+        def apply(mem: RoomMemory) -> None:
+            outcome["resolved"] = mem.resolve_self_tune(agent_id, approve)
+        await self._mutate_room_memory(apply)
+        return outcome["resolved"]
+
+    def persona_tuning_state(self) -> dict:
+        """Current per-persona tuning (mode, overlay, pending proposal) for the UI."""
+        if self.memory_store is None:
+            return {}
+        return self.memory_store.load(self.room_id).persona_tuning
 
     def _evict_if_needed(self) -> None:
         while len(self._sessions) > self._max_sessions:

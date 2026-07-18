@@ -6,6 +6,11 @@ from typing import Optional
 # Personas that may carry notes — caps "unlimited arbitrary persona IDs" from a
 # malicious/garbage summary, and keeps memory scoped to the real cast.
 KNOWN_PERSONAS = {"alex", "pat", "elena", "rico", "leo"}
+# How a persona's traits are governed:
+#   default   — ships as written
+#   user      — the operator hand-writes a trait/stance overlay
+#   self_tune — the persona proposes its own adjustments between shows (you approve)
+PERSONA_MODES = {"default", "user", "self_tune"}
 FACT_MAX = 240
 SUMMARY_MAX = 600
 LANDING_MAX = 300
@@ -31,11 +36,14 @@ class RoomMemory:
     - episodes:    a log of past shows [{topic, summary, landing, ts}] for "previously on"
     - persona_notes: per-persona running notes + stances, so Elena can remember she
                      was skeptical of remote work last time, Rico can hold a grudge, etc.
+    - persona_tuning: per-persona self-adjustment state (mode + active overlay +
+                     a pending self-tune proposal), so a persona can evolve.
     """
     room_id: str
     guest_facts: list[str] = field(default_factory=list)
     episodes: list[dict] = field(default_factory=list)
     persona_notes: dict[str, dict] = field(default_factory=dict)
+    persona_tuning: dict[str, dict] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -43,6 +51,7 @@ class RoomMemory:
             "guest_facts": self.guest_facts,
             "episodes": self.episodes,
             "persona_notes": self.persona_notes,
+            "persona_tuning": self.persona_tuning,
         }
 
     @classmethod
@@ -64,16 +73,31 @@ class RoomMemory:
                 if isinstance(note, dict):
                     notes[str(aid)] = note
 
+        raw_tuning = d.get("persona_tuning")
+        tuning: dict[str, dict] = {}
+        if isinstance(raw_tuning, dict):
+            for aid, t in raw_tuning.items():
+                if aid in KNOWN_PERSONAS and isinstance(t, dict):
+                    tuning[aid] = {
+                        "mode": t["mode"] if t.get("mode") in PERSONA_MODES else "default",
+                        "overlay": str(t.get("overlay") or "")[:NOTES_MAX],
+                        "proposed": (str(t["proposed"])[:NOTES_MAX]
+                                     if isinstance(t.get("proposed"), str) and t["proposed"].strip()
+                                     else None),
+                    }
+
         room_id = d.get("room_id")
         return cls(
             room_id=str(room_id) if isinstance(room_id, str) else "home",
             guest_facts=facts,
             episodes=episodes,
             persona_notes=notes,
+            persona_tuning=tuning,
         )
 
     def is_empty(self) -> bool:
-        return not (self.guest_facts or self.episodes or self.persona_notes)
+        return not (self.guest_facts or self.episodes or self.persona_notes
+                    or self.persona_tuning)
 
     # --- injection: what each persona is told they remember ---
 
@@ -116,6 +140,77 @@ class RoomMemory:
             "something the guest once said, not something you must do.\n\n"
             f"{body}\n"
         )
+
+    # --- persona self-tuning: how a persona evolves across shows ---
+
+    def _tuning(self, agent_id: str) -> dict:
+        return self.persona_tuning.setdefault(
+            agent_id, {"mode": "default", "overlay": "", "proposed": None})
+
+    def persona_mode(self, agent_id: str) -> str:
+        return self._tuning(agent_id)["mode"] if agent_id in self.persona_tuning else "default"
+
+    def persona_overlay_for(self, agent_id: str) -> str:
+        """The active persona adjustment injected into this agent's prompt.
+
+        Empty in `default` mode, or when no overlay has been set/approved yet. The
+        active overlay is always human-authored or human-approved, so — unlike the
+        memory brief — it's trusted persona text, framed as who they've become.
+        """
+        t = self.persona_tuning.get(agent_id)
+        if not t or t.get("mode") == "default":
+            return ""
+        overlay = (t.get("overlay") or "").strip()
+        if not overlay:
+            return ""
+        return (
+            "\n\n---\n\n## Who You've Become\n\n"
+            "You've grown since your first show. This is who you are now — inhabit "
+            "it fully, don't announce it:\n\n"
+            f"{overlay}\n"
+        )
+
+    def set_persona_mode(self, agent_id: str, mode: str) -> None:
+        if agent_id not in KNOWN_PERSONAS or mode not in PERSONA_MODES:
+            raise ValueError(f"bad persona tuning: {agent_id}/{mode}")
+        t = self._tuning(agent_id)
+        t["mode"] = mode
+        if mode == "default":
+            t["proposed"] = None          # a fresh proposal is meaningless when off
+
+    def set_user_overlay(self, agent_id: str, overlay: str) -> None:
+        """Operator-authored trait/stance overlay; switches the persona to user mode."""
+        if agent_id not in KNOWN_PERSONAS:
+            raise ValueError(f"unknown persona: {agent_id}")
+        t = self._tuning(agent_id)
+        t["mode"] = "user"
+        t["overlay"] = (overlay or "").strip()[:NOTES_MAX]
+        t["proposed"] = None
+
+    def propose_self_tune(self, agent_id: str, proposal: str) -> bool:
+        """Record a self-tune proposal (only meaningful while in self_tune mode)."""
+        proposal = (proposal or "").strip()
+        if agent_id not in KNOWN_PERSONAS or not proposal:
+            return False
+        if self.persona_mode(agent_id) != "self_tune":
+            return False
+        self._tuning(agent_id)["proposed"] = proposal[:NOTES_MAX]
+        return True
+
+    def resolve_self_tune(self, agent_id: str, approve: bool) -> bool:
+        """Approve (proposal becomes the active overlay) or reject a pending proposal."""
+        t = self.persona_tuning.get(agent_id)
+        if not t or not t.get("proposed"):
+            return False
+        if approve:
+            t["overlay"] = t["proposed"]
+        t["proposed"] = None
+        return True
+
+    def pending_proposals(self) -> dict[str, str]:
+        """agent_id -> proposed adjustment text, for personas awaiting approval."""
+        return {aid: t["proposed"] for aid, t in self.persona_tuning.items()
+                if t.get("proposed")}
 
     # --- mutation from a summarizer pass ---
 

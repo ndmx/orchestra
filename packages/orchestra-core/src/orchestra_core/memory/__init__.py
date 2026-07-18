@@ -2,6 +2,6 @@
 
 from .models import RoomMemory
 from .store import MemoryStore
-from .summarize import summarize_episode
+from .summarize import propose_persona_tuning, summarize_episode
 
-__all__ = ["RoomMemory", "MemoryStore", "summarize_episode"]
+__all__ = ["RoomMemory", "MemoryStore", "summarize_episode", "propose_persona_tuning"]
