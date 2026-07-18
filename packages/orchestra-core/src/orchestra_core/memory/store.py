@@ -1,7 +1,9 @@
 """Disk-backed room memory store (one JSON file per room)."""
 
+import asyncio
 import json
 import logging
+import os
 from pathlib import Path
 
 from .models import RoomMemory
@@ -13,10 +15,28 @@ class MemoryStore:
     def __init__(self, memory_dir: Path | str = "memory"):
         self._dir = Path(memory_dir)
         self._dir.mkdir(parents=True, exist_ok=True)
+        # Per-room async lock + generation counter. The lock serializes the
+        # read-modify-write of a room so two concurrent summarizers can't lose
+        # each other's update; the generation is bumped on clear() so an
+        # in-flight update that started before an Amnesia Night can detect it and
+        # refuse to resurrect wiped memory.
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._generation: dict[str, int] = {}
 
     def _path(self, room_id: str) -> Path:
         safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in room_id)[:64] or "home"
         return self._dir / f"{safe}.json"
+
+    def _lock(self, room_id: str) -> asyncio.Lock:
+        lock = self._locks.get(room_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[room_id] = lock
+        return lock
+
+    def generation(self, room_id: str) -> int:
+        """Current generation for a room; changes whenever it is cleared."""
+        return self._generation.get(room_id, 0)
 
     def load(self, room_id: str) -> RoomMemory:
         path = self._path(room_id)
@@ -30,13 +50,35 @@ class MemoryStore:
 
     def save(self, memory: RoomMemory) -> None:
         path = self._path(memory.room_id)
-        tmp = path.with_suffix(".tmp")
+        # Unique tmp name (pid-tagged) so a stray second writer can't clobber the
+        # tmp mid-write; replace() is atomic on the same filesystem.
+        tmp = path.with_suffix(f".{os.getpid()}.tmp")
         tmp.write_text(json.dumps(memory.to_dict(), indent=2, ensure_ascii=False))
         tmp.replace(path)
 
     def clear(self, room_id: str) -> bool:
+        # Bump the generation so any summarizer update already in flight for this
+        # room will decline to save (see apply_and_save), keeping the wipe honest.
+        self._generation[room_id] = self.generation(room_id) + 1
         path = self._path(room_id)
         if path.exists():
             path.unlink()
             return True
         return False
+
+    async def apply_and_save(self, room_id: str, update: dict, timestamp: str,
+                             expected_generation: int) -> RoomMemory | None:
+        """Reload the room, fold in `update`, and persist — atomically per room.
+
+        Returns the fresh RoomMemory on success, or None if the room was cleared
+        (generation advanced) since the caller began summarizing, in which case
+        the update is dropped rather than resurrecting wiped memory.
+        """
+        async with self._lock(room_id):
+            if self.generation(room_id) != expected_generation:
+                logger.info(f"Room '{room_id}' cleared mid-update; dropping stale memory update")
+                return None
+            latest = self.load(room_id)          # reload: don't clobber a peer's write
+            latest.apply_update(update, timestamp)
+            self.save(latest)
+            return latest

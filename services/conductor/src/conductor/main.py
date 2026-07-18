@@ -200,10 +200,10 @@ PROVIDER_LABELS = {
 }
 
 
-async def _safe_update_memory(session) -> None:
+async def _safe_update_memory(session, log_snapshot) -> None:
     """Best-effort season-memory update after a show; never raises into the loop."""
     try:
-        await session.update_memory()
+        await session.update_memory(log_snapshot=log_snapshot)
     except Exception:
         logger.exception("Season-memory update failed (ignored)")
 
@@ -462,8 +462,10 @@ async def websocket_chat(websocket: WebSocket):
 
                     elif etype == "all_done":
                         session.action.save_current_chat()
-                        # Update season memory in the background (best-effort)
-                        asyncio.create_task(_safe_update_memory(session))
+                        # Snapshot the transcript now so the background summarizer
+                        # captures exactly this show, even if a next one starts.
+                        _log_snap = list(session.orchestrator.get_conversation_log())
+                        asyncio.create_task(_safe_update_memory(session, _log_snap))
                         # Blind Panel: reveal provenance after the first landing
                         if session.orchestrator.scenario.blind and not session.revealed:
                             session.revealed = True

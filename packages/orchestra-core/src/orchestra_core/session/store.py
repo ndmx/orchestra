@@ -79,6 +79,9 @@ class Session:
         self.created_at = datetime.now().isoformat()
         self.revealed = False   # Blind Panel: provenance reveal sent yet?
         self._orchestrator: Optional[Orchestrator] = None
+        # How many transcript turns have already been folded into memory, so each
+        # show summarizes only its own new turns (the conversation log is cumulative).
+        self._summarized_turns = 0
 
     @property
     def started(self) -> bool:
@@ -114,28 +117,76 @@ class Session:
             )
         return self._orchestrator
 
-    async def update_memory(self) -> bool:
+    def _summarizer_provider(self):
+        """Pick the provider used for the (hidden) summary call.
+
+        Prefer a plain API-key provider over an OAuth-subscription or custom
+        endpoint, so the background summarization doesn't quietly burn a user's
+        ChatGPT/xAI quota or hit a paid gateway. Falls back to any agent.
+        """
+        agents = list(self._orchestrator.agents.values()) if self._orchestrator else []
+        if not agents:
+            return None
+
+        def is_metered(agent) -> bool:
+            name = type(agent.provider).__name__.lower()
+            return "oauth" in name or "compatible" in name
+
+        keyed = [a for a in agents if not is_metered(a)]
+        return (keyed[0] if keyed else agents[0]).provider
+
+    def _refresh_live_briefs(self) -> None:
+        """Re-inject current memory into the live agents' system prompts.
+
+        Memory is normally injected only at orchestrator build. Without this, a
+        second show in the *same* session would still carry the pre-show-1 brief.
+        We strip any prior brief at its marker and re-append the fresh one, so it
+        stays idempotent across repeated updates.
+        """
+        if self._orchestrator is None:
+            return
+        marker = "\n\n---\n\n## What You Remember"
+        for aid, agent in self._orchestrator.agents.items():
+            base = agent.system_prompt.split(marker, 1)[0]
+            brief = self.memory.brief_for(aid)
+            agent.system_prompt = base + brief if brief else base
+
+    async def update_memory(self, log_snapshot: Optional[list] = None) -> bool:
         """After a show, summarize the transcript into room memory and persist.
 
-        Uses one available agent's provider for the summary call. Returns True if
-        memory was updated. Failures are swallowed — memory never blocks a show.
+        Summarizes only the turns new since the last update, reloads-and-merges
+        under a per-room lock (so concurrent sessions can't lose each other's
+        writes), and drops the update if the room was cleared mid-summary.
+        Returns True if memory was updated. Failures never block a show.
         """
         if self.memory_store is None or self._orchestrator is None:
             return False
-        log = self._orchestrator.get_conversation_log()
-        if len(log) < 2:
+        # Snapshot at entry so a fast next show appending turns can't shift the slice.
+        log = list(log_snapshot if log_snapshot is not None
+                   else self._orchestrator.get_conversation_log())
+        new_turns = log[self._summarized_turns:]
+        if len(new_turns) < 2:
             return False
-        agents = self._orchestrator.agents
-        if not agents:
+        provider = self._summarizer_provider()
+        if provider is None:
             return False
-        provider = next(iter(agents.values())).provider
+
+        # Record the generation *before* the (slow) summarize call; if the room is
+        # cleared while we summarize, apply_and_save will see the bump and bail.
+        expected_gen = self.memory_store.generation(self.room_id)
         update = await summarize_episode(
-            provider.generate, log, self.memory, datetime.now().isoformat()
+            provider.generate, new_turns, self.memory, datetime.now().isoformat()
         )
         if not update:
             return False
-        self.memory.apply_update(update, datetime.now().isoformat())
-        self.memory_store.save(self.memory)
+        result = await self.memory_store.apply_and_save(
+            self.room_id, update, datetime.now().isoformat(), expected_gen
+        )
+        if result is None:
+            return False   # cleared mid-update; wipe stays honest
+        self.memory = result
+        self._summarized_turns = len(log)
+        self._refresh_live_briefs()
         logger.info(f"Room '{self.room_id}' memory updated ({len(self.memory.episodes)} episodes)")
         return True
 
@@ -146,10 +197,12 @@ class Session:
         rotation. No-op for sessions that never started.
         """
         self._orchestrator = None
+        self._summarized_turns = 0   # fresh orchestrator ⇒ fresh conversation log
 
     def reset(self) -> None:
         if self._orchestrator is not None:
             self._orchestrator.clear_session()
+        self._summarized_turns = 0   # conversation log was just cleared
         self.action.save_current_chat()
         self.action.start_new_action()
 
