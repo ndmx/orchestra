@@ -92,79 +92,7 @@ html {
   --letter-spacing: 0.02em;
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   THEME C: CYBERPUNK - Neon futuristic aesthetic
-   ═══════════════════════════════════════════════════════════════════════════ */
 
-[data-theme="cyberpunk"] {
-  --theme-bg: #0a0a0f;
-  --theme-surface: #12121a;
-  --theme-panel: #1a1a25;
-  --theme-card: #22222f;
-  --theme-border: #333345;
-  --theme-border-glow: #00ffff;
-  --theme-text: #e0e0e8;
-  --theme-text-dim: #6b6b80;
-  --theme-text-bright: #ffffff;
-  --theme-accent: #ff0066;
-  --theme-accent-secondary: #00ffff;
-  --theme-success: #00ff66;
-  --theme-warning: #ffff00;
-  --theme-danger: #ff0066;
-  
-  --agent-alex: #ff0066;
-  --agent-pat: #00aaff;
-  --agent-elena: #bf00ff;
-  --agent-rico: #00ff66;
-  --agent-leo: #ff6600;
-  --agent-guest: #00ffff;
-  
-  --font-display: 'Orbitron', monospace;
-  --font-body: 'Chakra Petch', sans-serif;
-  --font-mono: 'Share Tech Mono', monospace;
-  
-  --border-radius: 0px;
-  --panel-blur: 8px;
-  --header-style: uppercase;
-  --letter-spacing: 0.2em;
-}
-
-/* ═══════════════════════════════════════════════════════════════════════════
-   THEME D: GLASS MORPHISM - Apple-inspired design
-   ═══════════════════════════════════════════════════════════════════════════ */
-
-[data-theme="glass-morphism"] {
-  --theme-bg: #f5f5f7;
-  --theme-surface: rgba(255, 255, 255, 0.7);
-  --theme-panel: rgba(255, 255, 255, 0.5);
-  --theme-card: rgba(255, 255, 255, 0.8);
-  --theme-border: rgba(255, 255, 255, 0.3);
-  --theme-border-glow: rgba(0, 113, 227, 0.3);
-  --theme-text: #1d1d1f;
-  --theme-text-dim: #86868b;
-  --theme-text-bright: #000000;
-  --theme-accent: #0071e3;
-  --theme-accent-secondary: #5ac8fa;
-  --theme-success: #34c759;
-  --theme-warning: #ff9500;
-  --theme-danger: #ff3b30;
-  
-  --agent-alex: #ff3b30;
-  --agent-pat: #007aff;
-  --agent-elena: #af52de;
-  --agent-rico: #34c759;
-  --agent-leo: #ff9500;
-  --agent-guest: #5ac8fa;
-  
-  --font-display: 'Inter', -apple-system, sans-serif;
-  --font-body: 'Inter', -apple-system, sans-serif;
-  --font-mono: 'JetBrains Mono', monospace;
-  
-  --border-radius: 20px;
-  --panel-blur: 30px;
-  --header-style: normal;
-  --letter-spacing: -0.02em;
-}
 
 /* ═══════════════════════════════════════════════════════════════════════════
    BODY & SCROLLBAR
@@ -226,38 +154,12 @@ html, body {
   z-index: 0;
 }
 
-/* Cyberpunk - Scanlines + neon grid */
-[data-theme="cyberpunk"] body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  background: 
-    repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.15), rgba(0, 0, 0, 0.15) 1px, transparent 1px, transparent 2px),
-    linear-gradient(rgba(0, 255, 255, 0.03) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 0, 102, 0.02) 1px, transparent 1px);
-  background-size: 100% 100%, 100px 100px, 100px 100px;
-  animation: grid-shift 20s linear infinite;
-  z-index: 0;
-}
 
 @keyframes grid-shift {
   0% { background-position: 0 0, 0 0, 0 0; }
   100% { background-position: 0 0, 100px 100px, 100px 100px; }
 }
 
-/* Glass - Gradient mesh */
-[data-theme="glass-morphism"] body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  background: 
-    radial-gradient(ellipse at 0% 0%, rgba(175, 82, 222, 0.15) 0%, transparent 50%),
-    radial-gradient(ellipse at 100% 0%, rgba(0, 113, 227, 0.15) 0%, transparent 50%),
-    radial-gradient(ellipse at 50% 100%, rgba(52, 199, 89, 0.1) 0%, transparent 50%);
-  z-index: -1;
-}
 
 /* ═══════════════════════════════════════════════════════════════════════════
    MISSION CONTROL SPECIFIC STYLES
@@ -341,37 +243,9 @@ html, body {
   letter-spacing: 0.1em;
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   CYBERPUNK SPECIFIC STYLES
-   ═══════════════════════════════════════════════════════════════════════════ */
 
-/* Glitch effect */
-[data-theme="cyberpunk"] .glitch {
-  position: relative;
-  animation: glitch-skew 1s infinite linear alternate-reverse;
-}
 
-[data-theme="cyberpunk"] .glitch::before,
-[data-theme="cyberpunk"] .glitch::after {
-  content: attr(data-text);
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-}
 
-[data-theme="cyberpunk"] .glitch::before {
-  color: var(--theme-accent-secondary);
-  animation: glitch-effect 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94) both infinite;
-  clip-path: polygon(0 0, 100% 0, 100% 35%, 0 35%);
-}
-
-[data-theme="cyberpunk"] .glitch::after {
-  color: var(--theme-accent);
-  animation: glitch-effect 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94) reverse both infinite;
-  clip-path: polygon(0 65%, 100% 65%, 100% 100%, 0 100%);
-}
 
 @keyframes glitch-effect {
   0% { transform: translate(0); }
@@ -390,78 +264,30 @@ html, body {
   100% { transform: skew(0deg); }
 }
 
-/* Neon text glow */
-[data-theme="cyberpunk"] .neon-text-pink {
-  color: var(--theme-accent);
-  text-shadow: 0 0 5px var(--theme-accent), 0 0 10px var(--theme-accent), 0 0 20px var(--theme-accent);
-}
 
-[data-theme="cyberpunk"] .neon-text-cyan {
-  color: var(--theme-accent-secondary);
-  text-shadow: 0 0 5px var(--theme-accent-secondary), 0 0 10px var(--theme-accent-secondary);
-}
 
-/* Hexagonal avatar frame */
-[data-theme="cyberpunk"] .hex-avatar {
-  position: relative;
-  clip-path: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%);
-}
 
-[data-theme="cyberpunk"] .hex-avatar-glow {
-  animation: hex-pulse 2s ease-in-out infinite;
-}
 
 @keyframes hex-pulse {
   0%, 100% { filter: drop-shadow(0 0 10px var(--agent-color)) drop-shadow(0 0 20px var(--agent-color)); }
   50% { filter: drop-shadow(0 0 5px var(--agent-color)); }
 }
 
-/* Corner accents */
-[data-theme="cyberpunk"] .corner-accent::before,
-[data-theme="cyberpunk"] .corner-accent::after {
-  content: '';
-  position: absolute;
-  width: 12px;
-  height: 12px;
-  border: 2px solid var(--theme-accent-secondary);
-}
 
-[data-theme="cyberpunk"] .corner-accent::before { top: 0; left: 0; border-right: none; border-bottom: none; }
-[data-theme="cyberpunk"] .corner-accent::after { bottom: 0; right: 0; border-left: none; border-top: none; }
 
-/* Data stream bars */
-[data-theme="cyberpunk"] .data-stream {
-  display: flex;
-  gap: 3px;
-  align-items: flex-end;
-  height: 24px;
-}
 
-[data-theme="cyberpunk"] .data-bar {
-  width: 3px;
-  background: var(--theme-accent-secondary);
-  box-shadow: 0 0 8px var(--theme-accent-secondary);
-  animation: data-pulse 0.4s ease-in-out infinite;
-}
 
-[data-theme="cyberpunk"] .data-bar:nth-child(1) { animation-delay: 0s; }
-[data-theme="cyberpunk"] .data-bar:nth-child(2) { animation-delay: 0.1s; }
-[data-theme="cyberpunk"] .data-bar:nth-child(3) { animation-delay: 0.2s; }
-[data-theme="cyberpunk"] .data-bar:nth-child(4) { animation-delay: 0.3s; }
-[data-theme="cyberpunk"] .data-bar:nth-child(5) { animation-delay: 0.4s; }
+
+
+
+
+
 
 @keyframes data-pulse {
   0%, 100% { height: 8px; }
   50% { height: 24px; }
 }
 
-/* Status badge */
-[data-theme="cyberpunk"] .status-badge {
-  font-family: var(--font-display);
-  font-size: 8px;
-  letter-spacing: 0.15em;
-  padding: 2px 8px;
-}
 
 /* ═══════════════════════════════════════════════════════════════════════════
    PODCAST STUDIO SPECIFIC STYLES
@@ -540,32 +366,8 @@ html, body {
   line-height: 1;
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   GLASS MORPHISM SPECIFIC STYLES
-   ═══════════════════════════════════════════════════════════════════════════ */
 
-[data-theme="glass-morphism"] .glass-panel {
-  background: var(--theme-panel);
-  backdrop-filter: blur(var(--panel-blur));
-  -webkit-backdrop-filter: blur(var(--panel-blur));
-  border: 1px solid var(--theme-border);
-  border-radius: var(--border-radius);
-  box-shadow: 0 4px 30px rgba(0, 0, 0, 0.05), 0 1px 3px rgba(0, 0, 0, 0.05);
-}
 
-[data-theme="glass-morphism"] .glass-card {
-  background: var(--theme-card);
-  backdrop-filter: blur(10px);
-  border: 1px solid var(--theme-border);
-  border-radius: 16px;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
-  transition: all 0.3s ease;
-}
-
-[data-theme="glass-morphism"] .glass-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.1);
-}
 
 /* ═══════════════════════════════════════════════════════════════════════════
    COMMON STYLES (All themes)
