@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import {
   X, Key, Upload, Download, Eye, EyeOff, Check, AlertCircle, FileText,
   Server, Trash2, Plus, Users, RotateCcw, Loader2, Wand2, Save,
-  LogIn, LogOut, Copy, ExternalLink, Shield,
+  LogIn, LogOut, Copy, ExternalLink, Shield, Sparkles,
 } from 'lucide-react'
 import { useApiKeys } from '@/contexts/ApiKeysContext'
 import { useTheme } from '@/contexts/ThemeContext'
@@ -25,6 +25,16 @@ export interface AgentInfo {
   avatar_url?: string | null
   /** Which subscription backs this persona, if any */
   oauth_provider?: string | null
+}
+
+export type PersonaMode = 'default' | 'user' | 'self_tune'
+
+export interface PersonaTuningState {
+  mode: PersonaMode
+  /** The active trait/stance text injected into this persona's voice */
+  overlay: string
+  /** A self-tune adjustment the persona proposed, awaiting approval */
+  proposed?: string | null
 }
 
 interface AuthAccount {
@@ -105,6 +115,10 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
   const [personaErrors, setPersonaErrors] = useState<Record<string, string | null>>({})
   const [personaSuccess, setPersonaSuccess] = useState<Record<string, string | null>>({})
   const avatarFileRefs = useRef<Record<string, HTMLInputElement | null>>({})
+
+  // Persona self-tuning: how each persona's traits evolve
+  const [tuning, setTuning] = useState<Record<string, PersonaTuningState>>({})
+  const [overlayDrafts, setOverlayDrafts] = useState<Record<string, string>>({})
 
   // Subscription OAuth sign-in
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null)
@@ -194,6 +208,25 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
     }
   }, [])
 
+  const fetchTuning = useCallback(async () => {
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/personas/tuning`)
+      if (!res.ok) return
+      const data = await res.json()
+      const t: Record<string, PersonaTuningState> = data?.tuning || {}
+      setTuning(t)
+      setOverlayDrafts((prev) => {
+        const next = { ...prev }
+        for (const [id, v] of Object.entries(t)) {
+          if (next[id] === undefined) next[id] = v.overlay || ''
+        }
+        return next
+      })
+    } catch (error) {
+      console.error('Failed to fetch persona tuning:', error)
+    }
+  }, [])
+
   const fetchAuthStatus = useCallback(async () => {
     setAuthStatusLoading(true)
     try {
@@ -231,6 +264,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
       setLocalKeys(apiKeys)
       fetchAgents()
       fetchAuthStatus()
+      fetchTuning()
       setProviderError(null)
       setProviderSuccess(null)
       setPersonaErrors({})
@@ -242,7 +276,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
     } else {
       cancelLoginFlow()
     }
-  }, [isOpen, apiKeys, fetchAgents, fetchAuthStatus, cancelLoginFlow])
+  }, [isOpen, apiKeys, fetchAgents, fetchAuthStatus, fetchTuning, cancelLoginFlow])
 
   // Countdown for device-code expiry
   useEffect(() => {
@@ -613,6 +647,73 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
     } catch (error) {
       console.error('Failed to reset persona:', error)
       setErr(agentId, error instanceof Error ? error.message : 'Reset failed')
+    } finally {
+      setBusy(agentId, null)
+    }
+  }
+
+  const applyTuningResult = (agentId: string, body: { tuning?: PersonaTuningState | null }) => {
+    if (body?.tuning) {
+      setTuning((prev) => ({ ...prev, [agentId]: body.tuning as PersonaTuningState }))
+      setOverlayDrafts((prev) => ({ ...prev, [agentId]: body.tuning?.overlay ?? '' }))
+    }
+  }
+
+  const handleSetMode = async (agentId: string, mode: PersonaMode) => {
+    setBusy(agentId, 'tuning')
+    setErr(agentId, null)
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/personas/${agentId}/tuning`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode }),
+      })
+      if (!res.ok) throw new Error(await parseErrorDetail(res))
+      applyTuningResult(agentId, await res.json())
+      setOk(agentId, mode === 'self_tune' ? 'Self-tuning on' : mode === 'user' ? 'Custom traits' : 'Reset to default')
+    } catch (error) {
+      setErr(agentId, error instanceof Error ? error.message : 'Update failed')
+    } finally {
+      setBusy(agentId, null)
+    }
+  }
+
+  const handleSaveOverlay = async (agentId: string) => {
+    setBusy(agentId, 'tuning')
+    setErr(agentId, null)
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/personas/${agentId}/tuning`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ overlay: overlayDrafts[agentId] ?? '' }),
+      })
+      if (!res.ok) throw new Error(await parseErrorDetail(res))
+      applyTuningResult(agentId, await res.json())
+      setOk(agentId, 'Traits saved')
+    } catch (error) {
+      setErr(agentId, error instanceof Error ? error.message : 'Save failed')
+    } finally {
+      setBusy(agentId, null)
+    }
+  }
+
+  const handleResolveProposal = async (agentId: string, approve: boolean) => {
+    setBusy(agentId, approve ? 'approve' : 'reject')
+    setErr(agentId, null)
+    try {
+      const res = await fetch(
+        `${process.env.NEXT_PUBLIC_API_URL}/personas/${agentId}/tuning/resolve`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ approve }),
+        },
+      )
+      if (!res.ok) throw new Error(await parseErrorDetail(res))
+      applyTuningResult(agentId, await res.json())
+      setOk(agentId, approve ? 'Adjustment adopted' : 'Adjustment declined')
+    } catch (error) {
+      setErr(agentId, error instanceof Error ? error.message : 'Failed')
     } finally {
       setBusy(agentId, null)
     }
@@ -1393,6 +1494,121 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
                           )}
                         </div>
                       </div>
+
+                      {/* Character: how this persona's traits evolve */}
+                      {(() => {
+                        const t = tuning[persona.id]
+                        const mode: PersonaMode = t?.mode ?? 'default'
+                        const proposal = t?.proposed
+                        const firstName = (nameDrafts[persona.id] || persona.name).split(' ')[0]
+                        const MODES: { id: PersonaMode; label: string; hint: string }[] = [
+                          { id: 'default', label: 'As written', hint: 'Ships in character' },
+                          { id: 'user', label: 'Custom', hint: 'You shape the traits' },
+                          { id: 'self_tune', label: 'Self-tuning', hint: 'Evolves, you approve' },
+                        ]
+                        return (
+                          <div className="pt-3 mt-1 border-t border-[var(--theme-border)] space-y-2.5">
+                            <div className="flex items-center gap-1.5">
+                              <Sparkles className="w-3.5 h-3.5 text-[var(--theme-accent)]" />
+                              <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--theme-text-dim)]">
+                                Character
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              {MODES.map((m) => (
+                                <button
+                                  key={m.id}
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleSetMode(persona.id, m.id)}
+                                  title={m.hint}
+                                  className={`rounded-md px-2 py-1.5 text-xs transition-colors disabled:opacity-50 border ${
+                                    mode === m.id
+                                      ? 'border-[var(--theme-accent)] bg-[var(--theme-accent)]/10 text-[var(--theme-text)]'
+                                      : 'border-[var(--theme-border)] text-[var(--theme-text-dim)] hover:text-[var(--theme-text)]'
+                                  }`}
+                                >
+                                  {m.label}
+                                </button>
+                              ))}
+                            </div>
+
+                            {mode === 'user' && (
+                              <div className="space-y-1.5">
+                                <textarea
+                                  value={overlayDrafts[persona.id] ?? ''}
+                                  onChange={(e) =>
+                                    setOverlayDrafts((prev) => ({ ...prev, [persona.id]: e.target.value }))
+                                  }
+                                  placeholder={`How is ${firstName} different now? e.g. "leads with data before the story, warmer toward newcomers"`}
+                                  rows={2}
+                                  maxLength={600}
+                                  disabled={isBusy}
+                                  className="theme-input w-full text-xs resize-none"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleSaveOverlay(persona.id)}
+                                  className="btn-secondary w-full py-1.5 text-xs flex items-center justify-center gap-1.5 disabled:opacity-50"
+                                >
+                                  {busy === 'tuning' ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <Save className="w-3.5 h-3.5" />
+                                  )}
+                                  Save traits
+                                </button>
+                              </div>
+                            )}
+
+                            {mode === 'self_tune' && !proposal && (
+                              <p className="text-[11px] text-[var(--theme-text-dim)] leading-relaxed">
+                                After each show, {firstName} proposes one small adjustment to
+                                itself. You&apos;ll get to approve it here.
+                                {t?.overlay ? ` Currently: “${t.overlay}”` : ''}
+                              </p>
+                            )}
+
+                            {proposal && (
+                              <div className="rounded-md border border-[var(--theme-accent)]/40 bg-[var(--theme-accent)]/5 p-2.5 space-y-2">
+                                <p className="text-[11px] text-[var(--theme-text)] leading-relaxed">
+                                  <span className="font-semibold">{firstName} wants to evolve:</span>{' '}
+                                  <span className="italic">“{proposal}”</span>
+                                </p>
+                                <div className="flex gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => handleResolveProposal(persona.id, true)}
+                                    className="btn-secondary flex-1 py-1.5 text-xs flex items-center justify-center gap-1.5 text-green-500 hover:bg-green-500/10 disabled:opacity-50"
+                                  >
+                                    {busy === 'approve' ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <Check className="w-3.5 h-3.5" />
+                                    )}
+                                    Adopt
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => handleResolveProposal(persona.id, false)}
+                                    className="btn-secondary flex-1 py-1.5 text-xs flex items-center justify-center gap-1.5 text-red-400 hover:bg-red-500/10 disabled:opacity-50"
+                                  >
+                                    {busy === 'reject' ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <X className="w-3.5 h-3.5" />
+                                    )}
+                                    Decline
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })()}
                     </div>
                   )
                 })}
