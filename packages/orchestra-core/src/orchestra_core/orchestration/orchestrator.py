@@ -37,6 +37,9 @@ class Orchestrator:
 
         memory_briefs maps agent_id -> a season-memory string appended to that
         persona's system prompt (what they remember about the guest / prior shows).
+
+        persona_overlays maps agent_id -> a self-tuning string appended after the
+        memory brief (who this persona has become: user-set or self-approved traits).
         """
         memory_briefs = memory_briefs or {}
         persona_overlays = persona_overlays or {}
