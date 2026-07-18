@@ -29,6 +29,7 @@ class SessionCreatedEvent(_Event):
     type: Literal["session_created"] = "session_created"
     session_id: str
     scenario: str = "podcast_panel"
+    recap: Optional[str] = None      # "Previously on…" when the room remembers you
 
 
 class CastMember(BaseModel):

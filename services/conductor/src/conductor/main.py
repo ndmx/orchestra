@@ -58,6 +58,7 @@ from orchestra_core.oauth import (
     OAuthError,
     TokenStore,
 )
+from orchestra_core.memory import MemoryStore
 from orchestra_core.session import ActionManager, SessionStore
 
 logging.basicConfig(
@@ -181,7 +182,9 @@ def _load_tokens() -> None:
 
 
 tokens = TokenStore(on_change=_persist_tokens)
-sessions = SessionStore(chats_dir=CHATS_DIR, token_store=tokens)
+MEMORY_DIR = Path(os.getenv("ORCHESTRA_MEMORY_DIR", CONDUCTOR_ROOT / "memory"))
+memory = MemoryStore(memory_dir=MEMORY_DIR)
+sessions = SessionStore(chats_dir=CHATS_DIR, token_store=tokens, memory_store=memory)
 
 KEY_ENV_NAMES = {
     "openai": "OPENAI_API_KEY",
@@ -195,6 +198,14 @@ PROVIDER_LABELS = {
     "xai": "xAI", "openai": "OpenAI", "anthropic": "Anthropic", "google": "Google",
     "openai_compatible": "Custom",
 }
+
+
+async def _safe_update_memory(session) -> None:
+    """Best-effort season-memory update after a show; never raises into the loop."""
+    try:
+        await session.update_memory()
+    except Exception:
+        logger.exception("Season-memory update failed (ignored)")
 
 
 def _cast_members(session, include_provenance: bool) -> list[CastMember]:
@@ -349,6 +360,7 @@ async def websocket_chat(websocket: WebSocket):
     sid = session.id
     await websocket.send_json(SessionCreatedEvent(
         session_id=sid, scenario=session.scenario,
+        recap=session.memory.recap(),
     ).to_wire())
     blind = session.orchestrator.scenario.blind
     await websocket.send_json(CastEvent(
@@ -450,6 +462,8 @@ async def websocket_chat(websocket: WebSocket):
 
                     elif etype == "all_done":
                         session.action.save_current_chat()
+                        # Update season memory in the background (best-effort)
+                        asyncio.create_task(_safe_update_memory(session))
                         # Blind Panel: reveal provenance after the first landing
                         if session.orchestrator.scenario.blind and not session.revealed:
                             session.revealed = True
@@ -701,6 +715,25 @@ async def set_provider_override(override: ProviderOverride):
 async def clear_provider_override(agent_id: str):
     existed = sessions.clear_provider_override(agent_id.lower())
     return {"status": "ok", "removed": existed}
+
+
+@app.get("/memory")
+async def get_memory():
+    """What the room remembers (guest facts, past shows, per-persona notes)."""
+    mem = memory.load(sessions.room_id)
+    return mem.to_dict()
+
+
+@app.delete("/memory")
+async def clear_memory():
+    """Wipe the room's season memory — the cast forgets you (Amnesia Night)."""
+    existed = memory.clear(sessions.room_id)
+    # refresh any live sessions so they rebuild without the old brief
+    for s in list(sessions._sessions.values()):
+        s.memory = memory.load(sessions.room_id)
+        if s.started:
+            s.rebuild()
+    return {"status": "ok", "cleared": existed}
 
 
 @app.get("/api-keys/status")

@@ -42,6 +42,7 @@ def _oauth_model_config(provider: str, token_store) -> ModelConfig:
         extra_headers=extra,
     )
 from ..keystore import KeyStore
+from ..memory import MemoryStore, RoomMemory, summarize_episode
 from ..orchestration import Orchestrator
 from .manager import ActionManager
 
@@ -54,12 +55,19 @@ class Session:
                  provider_overrides: Optional[dict] = None,
                  persona_overrides: Optional[dict] = None,
                  oauth_overrides: Optional[dict] = None,
-                 token_store=None):
+                 token_store=None, memory_store: Optional[MemoryStore] = None,
+                 room_id: str = "home"):
         self.id = session_id
         self.action = action
         self.keystore = keystore
         self.scenario = scenario
         self.cast_filter = cast_filter
+        self.memory_store = memory_store
+        self.room_id = room_id
+        # Loaded once per session; injected at orchestrator build, updated on show end.
+        self.memory: RoomMemory = (
+            memory_store.load(room_id) if memory_store else RoomMemory(room_id)
+        )
         # agent_id -> {"base_url", "model_name", "api_key"}: run this persona on
         # a user-chosen OpenAI-compatible endpoint instead of the default provider
         self.provider_overrides = dict(provider_overrides or {})
@@ -97,12 +105,39 @@ class Session:
                     configs[agent_id] = dc_replace(
                         configs[agent_id],
                         model=_oauth_model_config(prov, self.token_store))
+            briefs = {aid: self.memory.brief_for(aid) for aid in configs}
             self._orchestrator = Orchestrator(
                 agent_configs=configs,
                 scenario=self.scenario,
                 cast_filter=self.cast_filter,
+                memory_briefs={k: v for k, v in briefs.items() if v},
             )
         return self._orchestrator
+
+    async def update_memory(self) -> bool:
+        """After a show, summarize the transcript into room memory and persist.
+
+        Uses one available agent's provider for the summary call. Returns True if
+        memory was updated. Failures are swallowed — memory never blocks a show.
+        """
+        if self.memory_store is None or self._orchestrator is None:
+            return False
+        log = self._orchestrator.get_conversation_log()
+        if len(log) < 2:
+            return False
+        agents = self._orchestrator.agents
+        if not agents:
+            return False
+        provider = next(iter(agents.values())).provider
+        update = await summarize_episode(
+            provider.generate, log, self.memory, datetime.now().isoformat()
+        )
+        if not update:
+            return False
+        self.memory.apply_update(update, datetime.now().isoformat())
+        self.memory_store.save(self.memory)
+        logger.info(f"Room '{self.room_id}' memory updated ({len(self.memory.episodes)} episodes)")
+        return True
 
     def rebuild(self) -> None:
         """Drop the orchestrator so the next use rebuilds with current keys.
@@ -128,9 +163,13 @@ class SessionStore:
         default_keystore: Optional[KeyStore] = None,
         max_sessions: int = 50,
         token_store=None,
+        memory_store: Optional[MemoryStore] = None,
+        room_id: str = "home",
     ):
         self._chats_dir = Path(chats_dir)
         self.token_store = token_store   # OAuth TokenStore (subscription sign-in)
+        self.memory_store = memory_store  # season memory (None disables it)
+        self.room_id = room_id            # single-user default room
         self._sessions: OrderedDict[str, Session] = OrderedDict()
         self._max_sessions = max_sessions
         # Keys set via the API land here and seed *new* sessions; set_key() also
@@ -153,7 +192,8 @@ class SessionStore:
                           provider_overrides=self.provider_overrides,
                           persona_overrides=self.persona_overrides,
                           oauth_overrides=self.oauth_overrides,
-                          token_store=self.token_store)
+                          token_store=self.token_store,
+                          memory_store=self.memory_store, room_id=self.room_id)
         self._sessions[session_id] = session
         self._evict_if_needed()
         logger.info(f"Session created: {session_id} scenario={scenario} "

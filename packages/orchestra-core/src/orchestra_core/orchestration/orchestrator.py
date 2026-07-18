@@ -27,12 +27,17 @@ class Orchestrator:
         agent_configs: Optional[dict] = None,
         scenario: "str | Scenario" = "podcast_panel",
         cast_filter: Optional[list[str]] = None,
+        memory_briefs: Optional[dict] = None,
     ):
         """cast_filter limits the show to a subset of the scenario's cast.
 
         Cast members whose provider has no API key are excluded up front (the
         show runs with whoever is available) instead of erroring at call time.
+
+        memory_briefs maps agent_id -> a season-memory string appended to that
+        persona's system prompt (what they remember about the guest / prior shows).
         """
+        memory_briefs = memory_briefs or {}
         self.scenario = load_scenario(scenario)
         configs = agent_configs if agent_configs is not None else get_agent_configs()
 
@@ -54,9 +59,13 @@ class Orchestrator:
                 excluded.append(name)
                 continue
             if name == self.scenario.moderator:
-                agents[name] = UnifiedAlexAgent(configs[name])
+                agent = UnifiedAlexAgent(configs[name])
             else:
-                agents[name] = Agent(configs[name])
+                agent = Agent(configs[name])
+            brief = memory_briefs.get(name)
+            if brief:
+                agent.system_prompt += brief   # inject what this persona remembers
+            agents[name] = agent
 
         if not agents:
             raise ValueError(
