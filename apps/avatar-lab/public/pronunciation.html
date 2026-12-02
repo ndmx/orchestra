@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Orchestra — Aya pronunciation test</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf0e8;color:#26382d;font:16px/1.6 system-ui,sans-serif}main{max-width:960px;margin:auto;padding:24px}a{color:inherit}header{display:flex;justify-content:space-between;gap:16px;font-size:14px}h1{font:normal clamp(36px,5vw,55px)/1.1 Georgia,serif;margin:30px 0 12px}p{max-width:740px}video{display:block;width:100%;max-height:55vh;background:#1b231e;border-radius:12px}.words{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px;margin:20px 0}button{font:inherit;text-align:left;padding:10px 14px;border:1px solid #abb8ac;border-radius:9px;background:transparent;color:inherit;cursor:pointer}button strong,button span{display:block}button span{font-size:12px}button[aria-current=true]{background:#294936;color:white}button:focus-visible{outline:3px solid #b67a28}small{display:block;color:#506455}#status{min-height:1.6em;font-size:14px}select{font:inherit}
+</style>
+<main>
+<header><span>orchestra / speech study</span><a href="/comparison.html">Motion comparison ↗</a></header>
+<h1>Watch the words.</h1>
+<p><a href="/performance.html">New: a continuous conversation audition ↗</a></p>
+<p>Eleven words with different mouth shapes. Play with sound, or select a word to jump to it.</p>
+<video id="audition" controls playsinline preload="metadata" src="/assets/aya-pronunciation.mp4" aria-label="Aya says eleven pronunciation test words"></video>
+<p><label for="speed">Playback speed </label><select id="speed"><option value="1">Normal</option><option value="0.5">Half speed</option></select></p>
+<div class="words" id="words" aria-label="Pronunciation word list">
+<button data-word="Mom"><strong>Mom</strong><span>Lips close for M</span></button>
+<button data-word="Baby"><strong>Baby</strong><span>Lips close and release for B</span></button>
+<button data-word="Five"><strong>Five</strong><span>Teeth meet lower lip for F/V</span></button>
+<button data-word="Thin"><strong>Thin</strong><span>Tongue at teeth for TH</span></button>
+<button data-word="See"><strong>See</strong><span>Narrow S, spread EE vowel</span></button>
+<button data-word="Shoe"><strong>Shoe</strong><span>SH into rounded OO</span></button>
+<button data-word="Cheese"><strong>Cheese</strong><span>CH release, spread EE</span></button>
+<button data-word="Key"><strong>Key</strong><span>K at back of mouth, then EE</span></button>
+<button data-word="Red"><strong>Red</strong><span>R into an open vowel</span></button>
+<button data-word="Blue"><strong>Blue</strong><span>B closure into rounded OO</span></button>
+<button data-word="Wow"><strong>Wow</strong><span>Rounded W into wide opening</span></button>
+</div>
+<p id="status" role="status">Loading word markers…</p>
+<small>The descriptions are what to look for, not a claim that the animation gets them right. Local synthetic speech drives JoyVASA and LivePortrait with Aya's corrected face selection. Word markers control navigation only; they do not force correct mouth shapes. Offline audition.</small>
+<p><a href="/assets/aya-pronunciation.mp4" download>Download pronunciation test ↗</a></p>
+</main>
+<script type="module" src="/pronunciation-test.js"></script>
+</html>

@@ -1,0 +1,6 @@
+node_modules/
+public/assets/person.glb
+public/vendor/talkinghead/
+.cache/
+public/assets/cmudict.dict
+public/assets/avaturn.glb

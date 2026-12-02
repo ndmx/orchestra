@@ -1,0 +1,17 @@
+# Sealed mouth investigation
+
+The cooking-driven Aya output held her lips compressed despite mouth opening in the reference. Previous configuration used relative expressions (source expression plus driver difference from first frame), expression-friendly motion normalization, and source lip-closing normalization. A reference starting mid-speech can lose its absolute opening in the relative path.
+
+Test direct recorded expression transfer: `--absolute-expression --no-lip-normalize --source-y -0.45`. The wrapper passes `flag_relative_input=False`, `animation_region=exp`, and disables `flag_normalize_lip` before constructing the pipeline. Expression-only transfer keeps the source head pose instead of imposing the reference's absolute head rotation. This is a combined configuration experiment, not isolated proof of which setting caused the defect.
+
+Same source Aya and six-second cooking driver; output `output/aya-lips`. Continue displaying the complete generated head crop to avoid the original pasteback seam. Silent footage supports checking visible mouth opening against the reference, not phoneme synchronization.
+
+Direct-expression experiment was rejected: it transferred downcast/closed eyes and still had weak mouth opening. Follow-up uses `--lip-retarget --no-lip-normalize` with relative mode. The engine measures driver lip opening and predicts a lip-specific source keypoint delta. Its relative retarget branch replaces the general motion with source keypoints plus the lip delta; this intentionally holds other facial/head motion at the source pose. Output `output/aya-retarget`. This is a mouth-control diagnostic rather than the final combined expression/head controller.
+
+Root defect found after both configuration experiments failed: the Haar source bootstrap returns a large false face on Aya's shirt before her actual face. Landmark visualization confirms the selected eyes/mouth were on her chest. Its false source mouth ratio was 0.288; selecting the real upper face gives 0.000595, consistent with closed lips. Driver samples measure varying openings 0.112–0.301 and markers visually land on the lips.
+
+Added explicit `--source-face-top` override for this verified single-person portrait. It selects the uppermost detected source face during source preparation only, restores detector prediction afterward, and leaves driver tracking unchanged. This is not a universal face-selection policy. Render `output/aya-correct-face` restores default source framing (-0.125) and general relative motion, disables lip normalization, and does not use the rejected lip-retarget/direct-expression configurations. Earlier crop-offset experiments were compensating for this wrongly selected source region, so they do not establish the real face renderer's limitations.
+
+`inspect_lips.py` provides driver opening measurements and a source landmark overlay in `output/source-landmarks.jpg` for verification.
+
+Final visible test combines correct source selection with dedicated lip retargeting (`output/aya-correct-lips`). Sampled frames show separated lips/visible teeth rather than the sealed compression; the static head is intentional in this control mode. Published `aya-lip-control.mp4` and synchronized `aya-lip-comparison.mp4`. This is not yet full-expression performance or validated speech sync. The generic corrected-face relative run improved appearance but still underplayed opening, so it was not selected as the active mouth test.

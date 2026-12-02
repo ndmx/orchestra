@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Orchestra — One continuous performance</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf0e8;color:#26382d;font:16px/1.6 system-ui,sans-serif}main{max-width:900px;margin:auto;padding:24px}a{color:inherit}header{display:flex;justify-content:space-between;gap:16px;font-size:14px}h1{font:normal clamp(36px,5vw,55px)/1.1 Georgia,serif;margin:30px 0 12px}p{max-width:700px}.stage{position:relative;background:#1b231e;border-radius:14px;overflow:hidden}video{display:block;width:100%;max-height:62vh}.state{position:absolute;top:16px;left:16px;background:#edf0e8e8;padding:5px 12px;border-radius:20px;font-size:13px}.steps{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}button{font:inherit;padding:8px 12px;border:1px solid #abb8ac;border-radius:9px;background:transparent;color:inherit;cursor:pointer}button[aria-current=true]{background:#294936;color:white}button:focus-visible{outline:3px solid #b67a28}blockquote{font:24px/1.5 Georgia,serif;margin:22px 0}small{display:block;color:#506455}#notice{font-size:14px}
+</style>
+<main>
+<header><span>orchestra / presence study</span><a href="/pronunciation.html">Word test ↗</a></header>
+<h1>One continuous moment.</h1>
+<p>Imagine you've just finished speaking. Aya listens, gives a small smile, answers, asks a question, and leaves space for you.</p>
+<div class="stage"><video id="performance" controls playsinline preload="metadata" src="/assets/aya-performance.mp4" aria-label="Aya listens, smiles, responds and returns to listening"></video><span class="state" id="state" role="status">Ready</span></div>
+<div class="steps" aria-label="Performance stages"><button data-stage="0">Listen</button><button data-stage="1">Smile</button><button data-stage="2">Respond</button><button data-stage="3">Ask</button><button data-stage="4">Listen again</button></div>
+<blockquote>“That sounds interesting. What would you like to explore together?”</blockquote>
+<p id="notice">Loading stage cues…</p>
+<small>A scripted offline audition, not a live agent. Audio, speech movement, a smile cue, and gentle head movement share one timeline. The mouth settles during the silent listening sections. Stage labels show intended cues; judge the actual expression and transitions in the video.</small>
+<p><a href="/assets/aya-performance.mp4" download>Download the performance ↗</a></p>
+</main>
+<script type="module" src="/performance.js"></script>
+</html>

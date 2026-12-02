@@ -1,0 +1,17 @@
+{
+  "name": "orchestra-avatar-lab",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node server.mjs",
+    "start": "node server.mjs",
+    "prepare-assets": "node scripts/prepare.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "check": "node --check server.mjs && node --check public/app.js && node --check public/renderer.js",
+    "prepare-speech": "node scripts/prepare-speech.mjs"
+  },
+  "dependencies": {
+    "three": "0.180.0"
+  }
+}

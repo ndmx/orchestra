@@ -1,0 +1,69 @@
+{
+  "speechStart": 3.0,
+  "speechEnd": 6.897097505668935,
+  "duration": 9.397097505668935,
+  "stages": [
+    {
+      "name": "Listening",
+      "start": 0
+    },
+    {
+      "name": "A small smile",
+      "start": 1.5
+    },
+    {
+      "name": "Responding",
+      "start": 3.0
+    },
+    {
+      "name": "Asking you",
+      "start": 4.6617233560090705
+    },
+    {
+      "name": "Listening again",
+      "start": 6.897097505668935
+    }
+  ],
+  "words": [
+    {
+      "text": "That",
+      "startMs": 3000.0
+    },
+    {
+      "startMs": 3229.4784580498867,
+      "text": "sounds"
+    },
+    {
+      "text": "interesting.",
+      "startMs": 3630.0680272108843
+    },
+    {
+      "startMs": 4661.72335600907,
+      "text": "What"
+    },
+    {
+      "startMs": 4902.675736961452,
+      "text": "would"
+    },
+    {
+      "startMs": 5078.27664399093,
+      "text": "you"
+    },
+    {
+      "startMs": 5188.027210884354,
+      "text": "like"
+    },
+    {
+      "text": "to",
+      "startMs": 5445.9410430839
+    },
+    {
+      "text": "explore",
+      "startMs": 5605.079365079365
+    },
+    {
+      "startMs": 6120.907029478458,
+      "text": "together?"
+    }
+  ]
+}

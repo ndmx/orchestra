@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Orchestra — One presence</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="importmap">{"imports":{"three":"/vendor/three/build/three.module.js","three/addons/":"/vendor/three/examples/jsm/"}}</script>
+</head>
+<body>
+  <header><a class="wordmark" href="/">orchestra<span> / avatar lab</span></a><span class="local"><i></i> PRESENCE STUDY · 03</span></header>
+  <main>
+    <section class="stage" aria-label="Interactive 3D character">
+      <div class="stage-top"><span class="eyebrow">ONE PRESENCE</span><span id="state" role="status">Loading character…</span></div>
+      <div id="avatar"></div>
+      <div id="loading"><div class="spinner"></div><p id="loading-text">Bringing someone into the room.</p><small>Loading the character from this computer.</small></div>
+      <div class="identity"><span class="eyebrow">MEET</span><h1 id="character-name">Nora.</h1><p>A face. A voice. A little movement.</p></div>
+      <div class="view-switch" aria-label="Camera framing"><button data-view="head" aria-pressed="false">Face</button><button data-view="upper" aria-pressed="true">Portrait</button><button data-view="mid" aria-pressed="false">Hands</button></div>
+      <div class="caption" id="caption" aria-live="polite">A browser-rendered character. Ready when you are.</div>
+    </section>
+    <aside>
+      <div class="intro"><span class="eyebrow">THE PRESENCE STUDY</span><h2>A little more <br>alive.</h2><p>Watch her listen, speak, and return the floor to you. Gaze and small reactions now follow the performance automatically.</p></div>
+      <p><a href="/performance.html">Meet Aya · continuous performance ↗</a></p>
+      <div class="appearance-picker" role="group" aria-label="Character comparison">
+        <button data-appearance="studio" aria-pressed="true" disabled>Nora · studio</button>
+        <button data-appearance="original" aria-pressed="false" disabled>Mara · original</button>
+      </div>
+      <p class="asset-note" id="asset-note">Avaturn sample · noncommercial visual study. <a href="/credits.html">Details ↗</a></p>
+      <div class="actions"><button class="primary" id="demo" disabled>▶ &nbsp; Meet Nora <span>~25 sec</span></button><button id="stop" class="stop" disabled>■ &nbsp; Interrupt</button></div>
+      <details class="manual-controls"><summary>Explore individual expressions & gestures</summary>
+      <div class="section"><h3>A change of expression</h3><div class="reactions"><button data-mood="happy" disabled>Smile</button><button data-mood="neutral" disabled>Settle</button><button data-mood="angry" disabled>Serious</button></div></div>
+      <div class="section"><h3>A little body language</h3><div class="reactions"><button data-gesture="handup" disabled>Hand up</button><button data-gesture="shrug" disabled>Shrug</button><button data-gesture="thumbup" disabled>Thumbs up</button></div></div>
+      </details>
+      <form id="speech-form" class="section"><label for="line">Give her a line</label><textarea id="line" maxlength="600" rows="3" placeholder="Something you would like to hear out loud…">Hello. It is good to see you. What should we build together?</textarea><div class="form-bottom"><span>Read aloud · not an AI reply</span><button id="speak" disabled>Speak ↗</button></div></form>
+      <div class="section footer-actions"><button id="mic" disabled>○ &nbsp; Try listening</button><button id="record" disabled>● &nbsp; Record</button></div>
+      <p id="notice" role="status">Local word timing · audio-driven jaw · automatic presence</p>
+      <a id="download" hidden>Download your recording ↗</a>
+      <video id="preview" hidden controls playsinline aria-label="Your recorded audition"></video>
+    </aside>
+  </main>
+  <footer><span>Built to find the feeling.</span><span>No avatar API. No account. <a href="/credits.html">Credits & limitations ↗</a></span></footer>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
