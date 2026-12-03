@@ -45,6 +45,7 @@ from orchestra_core.protocol import (
     AgentStartEvent,
     CallHelloEvent,
     CallPeerInfo,
+    IceServer,
     CastEvent,
     CastMember,
     ContentChunkEvent,
@@ -428,6 +429,7 @@ async def websocket_chat(websocket: WebSocket):
         await websocket.send_json(CallHelloEvent(
             peer_id=peer_id,
             peers=[CallPeerInfo(**row) for row in control._hub().call_roster(room, exclude=peer_id)],
+            ice_servers=[IceServer(**row) for row in control.effective_ice_servers()],
         ).to_wire())
         await control._hub().broadcast_call(room, PeerJoinedEvent(
             peer_id=peer_id, name=call_name,

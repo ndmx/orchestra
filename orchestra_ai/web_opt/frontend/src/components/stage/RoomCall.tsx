@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Mic, MicOff, Video, VideoOff } from 'lucide-react'
 import type { RoomPerson } from '@/hooks/useRoomCall'
 
@@ -19,19 +19,47 @@ interface RoomCallProps {
   }
 }
 
+function roomStatus(people: RoomPerson[], inCall: boolean): string {
+  if (people.length === 0) return 'Waiting for someone to join'
+  const alone = people.length === 1
+  const name = alone ? people[0].name : `${people.length} people`
+  if (!inCall && people.every((person) => !person.inCall)) {
+    return alone ? `${name} is here. Turn the mic on to talk.` : `${name} are here. Turn the mic on to talk.`
+  }
+  if (!inCall) return alone ? `${name} is on the call. Turn the mic on to join.` : `${name} are on the call. Turn the mic on to join.`
+  return alone ? `On the call with ${people[0].name}` : `On the call with ${people.length} people`
+}
+
 export default function RoomCall({ roomCode, call }: RoomCallProps) {
+  const [copied, setCopied] = useState(false)
   if (!roomCode) return null
   const { people, inCall, micOn, cameraOn, localStream, error, toggleMic, toggleCamera, leave } = call
+  const blocked = people.some((person) => person.connection === 'failed')
+
+  const copyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(roomCode)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1200)
+    } catch {
+      setCopied(false)
+    }
+  }
 
   return (
     <div className="mx-3 sm:mx-4 mt-2 rounded-sm border border-[var(--theme-border)] bg-[var(--theme-panel)] px-3 py-2">
       <div className="flex items-center gap-3 overflow-x-auto">
         <div className="min-w-0 shrink-0">
-          <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--theme-text-dim)]">
-            Room {roomCode}
-          </div>
-          <div className="text-xs text-[var(--theme-text)]">
-            {people.length === 0 ? 'Waiting for someone to join' : `${people.length + 1} on this show`}
+          <button
+            type="button"
+            onClick={copyCode}
+            title="Copy the room code"
+            className="text-[10px] font-mono uppercase tracking-wider text-[var(--theme-text-dim)] hover:text-[var(--theme-text)]"
+          >
+            {copied ? 'Copied' : `Room ${roomCode}`}
+          </button>
+          <div className="max-w-[16rem] text-xs text-[var(--theme-text)]">
+            {roomStatus(people, inCall)}
           </div>
         </div>
 
@@ -73,6 +101,11 @@ export default function RoomCall({ roomCode, call }: RoomCallProps) {
         </div>
       </div>
       {error && <p className="mt-1 text-[11px] text-red-300">{error}</p>}
+      {blocked && (
+        <p className="mt-1 text-[11px] text-[var(--theme-text-dim)]">
+          No direct path. In Settings, set a relay this network can reach.
+        </p>
+      )}
     </div>
   )
 }

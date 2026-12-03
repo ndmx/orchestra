@@ -25,6 +25,7 @@ type Settings = {
   memory_dir: string
   public_url: string
   room_code: string
+  ice_servers?: string
   seats: SeatModel[]
 }
 
@@ -45,6 +46,7 @@ export default function ControlPanel({ onChanged }: { onChanged?: () => void }) 
   const [token, setToken] = useState('')
   const [memoryDir, setMemoryDir] = useState('')
   const [publicUrl, setPublicUrl] = useState('')
+  const [iceServers, setIceServers] = useState('')
   const [apiDraft, setApiDraft] = useState('')
   const [joinName, setJoinName] = useState('')
   const [joinAgents, setJoinAgents] = useState('')
@@ -66,6 +68,7 @@ export default function ControlPanel({ onChanged }: { onChanged?: () => void }) 
       setSettings(data)
       setMemoryDir(data.memory_dir || '')
       setPublicUrl(data.public_url || '')
+      setIceServers(data.ice_servers || '')
     }
     if (memoryRes.ok) {
       const data = await memoryRes.json()
@@ -127,11 +130,25 @@ export default function ControlPanel({ onChanged }: { onChanged?: () => void }) 
     await load()
   }
 
+  const saveConnection = async () => {
+    const res = await fetch(`${apiUrl()}/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ public_url: publicUrl, ice_servers: iceServers }),
+    })
+    if (!res.ok) {
+      setError('Could not save the address or relay')
+      return
+    }
+    setSettings(await res.json())
+    say('Address and relay saved. Rejoin the call to use the relay.')
+  }
+
   const saveMemory = async () => {
     const res = await fetch(`${apiUrl()}/settings`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ memory_dir: memoryDir, public_url: publicUrl }),
+      body: JSON.stringify({ memory_dir: memoryDir }),
     })
     if (!res.ok) {
       setError('Could not save the memory folder')
@@ -305,12 +322,6 @@ export default function ControlPanel({ onChanged }: { onChanged?: () => void }) 
           className="theme-input w-full font-mono text-xs"
           placeholder="/Users/you/vault/Orchestra"
         />
-        <input
-          value={publicUrl}
-          onChange={(event) => setPublicUrl(event.target.value)}
-          className="theme-input w-full font-mono text-xs"
-          placeholder="http://192.168.1.20:8000"
-        />
         <div className="flex gap-2">
           <button type="button" onClick={saveMemory} className="btn-secondary flex-1 py-2 text-xs">
             Save folder
@@ -345,6 +356,9 @@ export default function ControlPanel({ onChanged }: { onChanged?: () => void }) 
           Leave the address empty to use this computer. To sit in someone else’s show, put their conductor address here and reload, then join with your name and the agents you are bringing.
           The command <span className="font-mono">orchestra</span> and <span className="font-mono">orchestra mcp</span> call this same conductor.
         </p>
+        <label className="block text-[10px] font-mono uppercase tracking-wider text-[var(--theme-text-dim)]">
+          This page talks to
+        </label>
         <input
           value={apiDraft}
           onChange={(event) => setApiDraft(event.target.value)}
@@ -353,6 +367,31 @@ export default function ControlPanel({ onChanged }: { onChanged?: () => void }) 
         />
         <button type="button" onClick={saveAddress} className="btn-secondary w-full py-2 text-xs">
           Use this address and reload
+        </button>
+        <label className="block text-[10px] font-mono uppercase tracking-wider text-[var(--theme-text-dim)]">
+          Address other people use
+        </label>
+        <input
+          value={publicUrl}
+          onChange={(event) => setPublicUrl(event.target.value)}
+          className="theme-input w-full font-mono text-xs"
+          placeholder="http://192.168.1.20:8000"
+        />
+        <label className="block text-[10px] font-mono uppercase tracking-wider text-[var(--theme-text-dim)]">
+          Call relay
+        </label>
+        <p className="text-[11px] text-[var(--theme-text-dim)] leading-relaxed">
+          Leave this blank and the call uses public introductions. When a network blocks those, put your own address here, one per line. A turn line can include a username and password. Everyone in the room picks this up.
+        </p>
+        <textarea
+          value={iceServers}
+          onChange={(event) => setIceServers(event.target.value)}
+          className="theme-input w-full font-mono text-xs min-h-[4.5rem]"
+          placeholder={'stun:stun.example.com:3478\nturn:turn.example.com:3478 username password'}
+          spellCheck={false}
+        />
+        <button type="button" onClick={saveConnection} className="btn-secondary w-full py-2 text-xs">
+          Save address and relay
         </button>
         <input
           value={joinName}

@@ -151,12 +151,21 @@ class IceCandidateMessage(BaseModel):
     sdpMLineIndex: Optional[int] = None
 
 
+class IceServer(BaseModel):
+    """A STUN or TURN server the browsers use to find each other."""
+
+    urls: str
+    username: Optional[str] = None
+    credential: Optional[str] = None
+
+
 class CallHelloEvent(_Event):
-    """Tells this browser its own id and who is already here."""
+    """Tells this browser its own id, who is already here, and how to reach them."""
 
     type: Literal["call_hello"] = "call_hello"
     peer_id: str
     peers: list[CallPeerInfo] = []
+    ice_servers: list[IceServer] = []
 
 
 class PeerJoinedEvent(_Event):

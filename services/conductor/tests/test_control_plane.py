@@ -113,6 +113,32 @@ def test_room_call_relays_webrtc_to_the_other_person():
             assert left["peer_id"] == grace_id
 
 
+def test_call_hello_carries_the_host_relay():
+    with TestClient(main.app) as client:
+        code = client.post("/rooms").json()["code"]
+        with client.websocket_connect(f"/ws/chat?room={code}&name=Ada") as ada:
+            hello = _until(ada, "call_hello")
+        urls = [row["urls"] for row in hello["ice_servers"]]
+        assert "stun:stun.l.google.com:19302" in urls
+        assert "stun:stun.cloudflare.com:3478" in urls
+
+        saved = client.put("/settings", json={
+            "ice_servers": "stun:stun.example.com:3478\nturn:turn.example.com:3478 ada secret\njavascript:alert(1)",
+        })
+        assert saved.status_code == 200
+        with client.websocket_connect(f"/ws/chat?room={code}&name=Ada") as ada:
+            hello = _until(ada, "call_hello")
+        servers = hello["ice_servers"]
+        assert servers[0] == {"urls": "stun:stun.example.com:3478"}
+        assert servers[1]["urls"] == "turn:turn.example.com:3478"
+        assert servers[1]["username"] == "ada"
+        assert servers[1]["credential"] == "secret"
+        assert len(servers) == 2
+
+        rejected = client.put("/settings", json={"ice_servers": "not a server"})
+        assert rejected.status_code == 422
+
+
 def test_settings_memory_folder_and_model():
     with TestClient(main.app) as client:
         vault = _TMP / "vault"

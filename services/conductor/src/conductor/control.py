@@ -175,6 +175,49 @@ class RoomHub:
             self.drop_call_peer(room, peer_id)
 
 
+DEFAULT_ICE_URLS = (
+    "stun:stun.l.google.com:19302",
+    "stun:stun.cloudflare.com:3478",
+)
+_ICE_URL_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-[]:%?=&")
+
+
+def _ice_url_ok(url: str) -> bool:
+    scheme, _, rest = url.partition(":")
+    if scheme not in {"stun", "stuns", "turn", "turns"} or not rest or len(url) > 200:
+        return False
+    return all(char in _ICE_URL_CHARS for char in rest)
+
+
+def parse_ice_lines(raw: str) -> list[dict]:
+    """Lines of `stun:host:port` or `turn:host:port username password`."""
+    servers = []
+    for line in (raw or "").replace(",", "\n").splitlines():
+        parts = line.split()
+        if not parts or not _ice_url_ok(parts[0]):
+            continue
+        entry = {"urls": parts[0]}
+        if parts[0].startswith("turn") and len(parts) >= 3:
+            username, credential = parts[1], parts[2]
+            if len(username) <= 80 and len(credential) <= 120:
+                entry["username"] = username
+                entry["credential"] = credential
+        servers.append(entry)
+        if len(servers) >= 8:
+            break
+    return servers
+
+
+def effective_ice_servers() -> list[dict]:
+    """The host's relay list, or the public introductions when none is set."""
+    saved = (_state.get("saved") or {}).get("ice_servers")
+    raw = saved if isinstance(saved, str) and saved.strip() else os.getenv("ORCHESTRA_ICE_SERVERS", "")
+    parsed = parse_ice_lines(raw)
+    if parsed:
+        return parsed
+    return [{"urls": url} for url in DEFAULT_ICE_URLS]
+
+
 def clean_call_name(name: Optional[str]) -> str:
     cleaned = " ".join(str(name or "").split())[:24]
     if not cleaned or not cleaned.replace(" ", "").isalnum():
@@ -439,6 +482,7 @@ class SettingsUpdate(BaseModel):
     cast: Optional[list[str]] = None
     memory_dir: Optional[str] = None
     public_url: Optional[str] = None
+    ice_servers: Optional[str] = None
 
 
 class ModelUpdate(BaseModel):
@@ -498,6 +542,7 @@ async def get_settings():
         "memory_dir": str(_memory()._dir),
         "public_url": saved.get("public_url") or "http://127.0.0.1:8000",
         "room_code": room.code,
+        "ice_servers": saved.get("ice_servers") or "",
         "seats": seat_catalog(),
     }
 
@@ -515,6 +560,16 @@ async def put_settings(body: SettingsUpdate):
         _state["saved"]["memory_dir"] = str(folder)
     if body.public_url is not None and body.public_url.strip():
         _state.setdefault("saved", {})["public_url"] = body.public_url.strip().rstrip("/")
+    if body.ice_servers is not None:
+        text = body.ice_servers.strip()
+        if len(text) > 1000:
+            raise HTTPException(status_code=422, detail="Relay list is too long")
+        if text and not parse_ice_lines(text):
+            raise HTTPException(
+                status_code=422,
+                detail="Use lines like stun:host:3478 or turn:host:3478 user password",
+            )
+        _state.setdefault("saved", {})["ice_servers"] = text
     _apply_show(room, body.scenario, body.cast)
     _save()
     return await get_settings()

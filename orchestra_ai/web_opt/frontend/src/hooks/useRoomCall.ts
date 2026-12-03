@@ -7,9 +7,33 @@ import { useCallback, useEffect, useRef, useState } from 'react'
  * then go directly between them with WebRTC.
  */
 
-const ICE_SERVERS: RTCIceServer[] = [
-  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+const FALLBACK_ICE: RTCIceServer[] = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
 ]
+
+function iceFromHello(rows: unknown): RTCIceServer[] {
+  if (!Array.isArray(rows)) return []
+  const servers: RTCIceServer[] = []
+  for (const row of rows) {
+    if (!row || typeof row.urls !== 'string') continue
+    const server: RTCIceServer = { urls: row.urls }
+    if (typeof row.username === 'string') server.username = row.username
+    if (typeof row.credential === 'string') server.credential = row.credential
+    servers.push(server)
+  }
+  return servers
+}
+
+function mediaError(kind: 'audio' | 'video', err: unknown): string {
+  const device = kind === 'audio' ? 'microphone' : 'camera'
+  if (!window.isSecureContext) return `The ${device} needs localhost or https.`
+  const name = err instanceof DOMException ? err.name : ''
+  if (name === 'NotAllowedError') return `Allow the ${device} for this page in the browser settings, then try again.`
+  if (name === 'NotFoundError') return `This computer has no ${device}.`
+  if (name === 'NotReadableError') return `Another app is using the ${device}.`
+  return `Could not open the ${device}.`
+}
 
 const CALL_TYPES = new Set(['call_hello', 'peer_joined', 'peer_left', 'peer_state', 'webrtc_signal'])
 
@@ -58,6 +82,7 @@ export function useRoomCall(sendRaw: (payload: Record<string, unknown>) => void)
   const cameraRef = useRef(false)
   const localStreamRef = useRef<MediaStream | null>(null)
   const slotsRef = useRef<Map<string, Slot>>(new Map())
+  const iceRef = useRef<RTCIceServer[]>(FALLBACK_ICE)
 
   useEffect(() => {
     peopleRef.current = people
@@ -100,7 +125,7 @@ export function useRoomCall(sendRaw: (payload: Record<string, unknown>) => void)
   const ensureSlot = useCallback((otherId: string): Slot => {
     const existing = slotsRef.current.get(otherId)
     if (existing && existing.pc.connectionState !== 'closed') return existing
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS })
+    const pc = new RTCPeerConnection({ iceServers: iceRef.current })
     const slot: Slot = { pc, makingOffer: false, ignoreOffer: false, pendingIce: [] }
     slotsRef.current.set(otherId, slot)
 
@@ -219,6 +244,8 @@ export function useRoomCall(sendRaw: (payload: Record<string, unknown>) => void)
 
   const ingest = useCallback((data: any) => {
     if (data.type === 'call_hello') {
+      const servers = iceFromHello(data.ice_servers)
+      if (servers.length) iceRef.current = servers
       selfIdRef.current = data.peer_id
       setSelfId(data.peer_id)
       closeAll()
@@ -285,7 +312,7 @@ export function useRoomCall(sendRaw: (payload: Record<string, unknown>) => void)
   const enableKind = useCallback(async (kind: 'audio' | 'video') => {
     setError(null)
     if (!navigator.mediaDevices?.getUserMedia || !window.isSecureContext) {
-      setError('Mic and camera need localhost or https')
+      setError(mediaError(kind, null))
       return
     }
     const current = localStreamRef.current || new MediaStream()
@@ -296,8 +323,8 @@ export function useRoomCall(sendRaw: (payload: Record<string, unknown>) => void)
       try {
         const extra = await navigator.mediaDevices.getUserMedia(kind === 'audio' ? { audio: true } : { video: true })
         extra.getTracks().forEach((track) => current.addTrack(track))
-      } catch {
-        setError(kind === 'audio' ? 'The browser blocked the mic' : 'The browser blocked the camera')
+      } catch (err) {
+        setError(mediaError(kind, err))
         return
       }
     }

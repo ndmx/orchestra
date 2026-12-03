@@ -248,10 +248,11 @@ WebSocket (`protocol/events.py`) — no ad-hoc JSON. Key events:
 
 A room call adds `call_hello` · `peer_joined` · `peer_left` · `peer_state` ·
 `webrtc_signal`. Those events only introduce the browsers. Mic and camera then
-travel directly between them with WebRTC, using a public STUN server so a
-typical home network can connect. A strict firewall can still block that direct
-path; the show itself keeps running over the room socket. One conductor still
-owns the transcript.
+travel directly between them with WebRTC. `call_hello` includes the
+introduction servers: public STUN by default, or the host's own `stun:` / `turn:`
+list from Settings when a network blocks those. A strict firewall can still
+block a direct path; the show itself keeps running over the room socket. One
+conductor still owns the transcript.
 
 The REST side of the conductor handles keys, personas, avatars, custom providers,
 OAuth sign-in, persona tuning, and memory.
