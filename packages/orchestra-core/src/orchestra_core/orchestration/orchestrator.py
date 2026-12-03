@@ -113,11 +113,11 @@ class Orchestrator:
 
     # --- conversation API ---
 
-    async def process_user_input(self, user_input: str) -> list[AgentResponse]:
-        return await self.engine.run(user_input)
+    async def process_user_input(self, user_input: str, speaker: str = "guest") -> list[AgentResponse]:
+        return await self.engine.run(user_input, speaker=speaker)
 
-    def process_user_input_stream(self, user_input: str) -> AsyncIterator[dict]:
-        return self.engine.run_stream(user_input)
+    def process_user_input_stream(self, user_input: str, speaker: str = "guest") -> AsyncIterator[dict]:
+        return self.engine.run_stream(user_input, speaker=speaker)
 
     # --- session API ---
 

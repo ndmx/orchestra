@@ -13,6 +13,7 @@ import { useWebSocket } from '@/hooks/useWebSocket'
 import type { CastAgent } from '@/hooks/useWebSocket'
 import { useTheme } from '@/contexts/ThemeContext'
 import { useApiKeys } from '@/contexts/ApiKeysContext'
+import { apiUrl } from '@/lib/api'
 
 type ViewMode = 'stage' | 'classic'
 
@@ -64,6 +65,8 @@ export default function Home() {
   const [currentChatId, setCurrentChatId] = useState<string | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const [scenarioMode, setScenarioMode] = useState<ScenarioMode>('podcast_panel')
+  const [roomCode, setRoomCode] = useState<string | null>(null)
+  const [roomReady, setRoomReady] = useState(false)
   const [showReveal, setShowReveal] = useState(false)
   /** Stays true after first reveal until mode changes (so badges stay unmasked after modal dismiss) */
   const [modelsRevealed, setModelsRevealed] = useState(false)
@@ -101,7 +104,7 @@ export default function Home() {
 
   const fetchAgents = useCallback(async () => {
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/agents`)
+      const res = await fetch(`${apiUrl()}/agents`)
       if (!res.ok) return
       const data: AgentInfo[] = await res.json()
       setAgentInfos(data)
@@ -113,6 +116,17 @@ export default function Home() {
   useEffect(() => {
     fetchChats()
     fetchAgents()
+    fetch(`${apiUrl()}/rooms/current`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.code) setRoomCode(data.code)
+        if (data?.scenario === 'podcast_panel' || data?.scenario === 'blind_panel' || data?.scenario === 'chat_1on1') {
+          setScenarioMode(data.scenario)
+        }
+        if (Array.isArray(data?.cast) && data.cast.length > 0) setSelectedSpeakers(data.cast)
+      })
+      .catch(() => {})
+      .finally(() => setRoomReady(true))
   }, [fetchAgents])
 
   // Sync API keys with backend when they change
@@ -121,7 +135,7 @@ export default function Home() {
       if (!hasRequiredKeys()) return
 
       try {
-        const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api-keys`, {
+        const response = await fetch(`${apiUrl()}/api-keys`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(apiKeys),
@@ -142,14 +156,14 @@ export default function Home() {
   
   const fetchChats = async () => {
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/chats`)
+      const res = await fetch(`${apiUrl()}/chats`)
       if (res.ok) setChats(await res.json())
     } catch (error) { console.error('Failed to fetch chats:', error) }
   }
   
   const loadChat = async (chatId: string) => {
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/chats/${chatId}`)
+      const res = await fetch(`${apiUrl()}/chats/${chatId}`)
       if (res.ok) {
         const data = await res.json()
         setMessages(data.messages.map((msg: any, i: number) => ({
@@ -233,6 +247,25 @@ export default function Home() {
       fetchChats()
     } else if (data.type === 'error') {
       console.error('Server error:', data.message); setActiveAgent(null)
+    } else if (data.type === 'guest_message') {
+      setMessages(prev => [...prev, {
+        id: `guest-${Date.now()}`, type: 'user', content: `${data.speaker}: ${data.content}`,
+        timestamp: new Date().toISOString(),
+      }])
+    } else if (data.type === 'seat_turn') {
+      setMessages(prev => [...prev, {
+        id: `seat-${data.seat_id}-${Date.now()}`, type: 'agent', agentId: data.seat_id, agentName: data.name,
+        agentRole: data.kind || 'guest', content: data.content, timestamp: new Date().toISOString(),
+      }])
+    } else if (data.type === 'floor_offered' || data.type === 'room_joined' || data.type === 'seat_added') {
+      const content = data.type === 'floor_offered'
+        ? `${data.name} has the floor`
+        : data.type === 'room_joined'
+          ? `${data.name} joined`
+          : `${data.name} sat down`
+      setMessages(prev => [...prev, {
+        id: `system-${data.type}-${Date.now()}`, type: 'system', content, timestamp: new Date().toISOString(),
+      }])
     }
   }, [])
 
@@ -248,7 +281,13 @@ export default function Home() {
     reveal,
     clearReveal,
     currentPhase,
-  } = useWebSocket({ onMessage: handleWebSocketMessage, scenario: scenarioMode, cast: wsCast })
+  } = useWebSocket({
+    onMessage: handleWebSocketMessage,
+    scenario: scenarioMode,
+    cast: wsCast,
+    room: roomCode,
+    roomReady,
+  })
 
   useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages])
 
@@ -265,6 +304,11 @@ export default function Home() {
 
   const handleModeChange = (mode: ScenarioMode) => {
     if (mode === scenarioMode) return
+    void fetch(`${apiUrl()}/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scenario: mode }),
+    }).finally(() => {
     setMessages([])
     setCurrentChatId(null)
     setActiveAgent(null)
@@ -274,6 +318,7 @@ export default function Home() {
     setLastChunkAgentId(null)
     setStageRemoved(null)
     setScenarioMode(mode)
+    })
   }
 
   const handleSpeakerToggle = (agentId: string) => {
@@ -296,7 +341,11 @@ export default function Home() {
     setModelsRevealed(false)
     setLastChunkAgentId(null)
     setStageRemoved(null)
-    setSelectedSpeakers(next)
+    void fetch(`${apiUrl()}/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cast: next }),
+    }).finally(() => setSelectedSpeakers(next))
   }
 
   const handleDismissReveal = () => {
@@ -313,7 +362,7 @@ export default function Home() {
 
   const handleReset = async () => {
     try {
-      await fetch(`${process.env.NEXT_PUBLIC_API_URL}/reset`, { method: 'POST' })
+      await fetch(`${apiUrl()}/reset`, { method: 'POST' })
       setMessages([])
       setCurrentChatId(null)
       setShowReveal(false)

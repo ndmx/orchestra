@@ -57,7 +57,7 @@ class Session:
                  persona_overrides: Optional[dict] = None,
                  oauth_overrides: Optional[dict] = None,
                  token_store=None, memory_store: Optional[MemoryStore] = None,
-                 room_id: str = "home"):
+                 room_id: str = "home", model_overrides: Optional[dict] = None):
         self.id = session_id
         self.action = action
         self.keystore = keystore
@@ -76,6 +76,10 @@ class Session:
         self.persona_overrides = dict(persona_overrides or {})
         # agent_id -> "xai"|"openai": run this persona on a subscription OAuth login
         self.oauth_overrides = dict(oauth_overrides or {})
+        # agent_id -> {"model_name": str, "max_tokens": int}
+        self.model_overrides = {
+            aid: dict(vals) for aid, vals in (model_overrides or {}).items()
+        }
         self.token_store = token_store
         self.created_at = datetime.now().isoformat()
         self.revealed = False   # Blind Panel: provenance reveal sent yet?
@@ -109,6 +113,15 @@ class Session:
                     configs[agent_id] = dc_replace(
                         configs[agent_id],
                         model=_oauth_model_config(prov, self.token_store))
+            for agent_id, chosen in self.model_overrides.items():
+                if agent_id not in configs:
+                    continue
+                model = configs[agent_id].model
+                configs[agent_id] = dc_replace(configs[agent_id], model=dc_replace(
+                    model,
+                    model_name=chosen.get("model_name") or model.model_name,
+                    max_tokens=int(chosen.get("max_tokens") or model.max_tokens),
+                ))
             briefs = {aid: self.memory.brief_for(aid) for aid in configs}
             overlays = {aid: self.memory.persona_overlay_for(aid) for aid in configs}
             self._orchestrator = Orchestrator(
@@ -268,6 +281,7 @@ class SessionStore:
         self.persona_overrides: dict = {}
         # agent_id -> "xai" | "openai": persona runs on a subscription OAuth login
         self.oauth_overrides: dict = {}
+        self.model_overrides: dict = {}
 
     def create(self, keystore: Optional[KeyStore] = None,
                scenario: str = "podcast_panel", cast_filter=None) -> Session:
@@ -281,7 +295,8 @@ class SessionStore:
                           persona_overrides=self.persona_overrides,
                           oauth_overrides=self.oauth_overrides,
                           token_store=self.token_store,
-                          memory_store=self.memory_store, room_id=self.room_id)
+                          memory_store=self.memory_store, room_id=self.room_id,
+                          model_overrides=self.model_overrides)
         self._sessions[session_id] = session
         self._evict_if_needed()
         logger.info(f"Session created: {session_id} scenario={scenario} "
@@ -320,6 +335,21 @@ class SessionStore:
             session.keystore.set(name, value)
             if session.started:
                 session.rebuild()
+
+    def set_model_override(self, agent_id: str, model_name: Optional[str] = None,
+                            max_tokens: Optional[int] = None) -> dict:
+        """Change a built-in seat's model id and reply cap. Applies on the next build."""
+        slot = dict(self.model_overrides.get(agent_id) or {})
+        if model_name:
+            slot["model_name"] = model_name.strip()
+        if max_tokens is not None:
+            slot["max_tokens"] = max(64, min(int(max_tokens), 8192))
+        self.model_overrides[agent_id] = slot
+        for session in self._sessions.values():
+            session.model_overrides[agent_id] = dict(slot)
+            if session.started:
+                session.rebuild()
+        return slot
 
     def set_provider_override(self, agent_id: str, base_url: str,
                               model_name: str, api_key: str = "") -> None:

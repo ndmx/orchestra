@@ -1,4 +1,6 @@
 // avatar resolution helpers⁠​‌‌​‌‌‌‌​‌‌‌​​‌​​‌‌​​​‌‌​‌‌​‌​​​​‌‌​​‌​‌​‌‌‌​​‌‌​‌‌‌​‌​​​‌‌‌​​‌​​‌‌​​​​‌​​‌‌‌​‌​​​‌‌‌​‌​​‌‌​​​​‌​‌‌​‌‌​​​‌‌​​‌​‌​‌‌‌‌​​​​‌‌​​​​‌​‌‌​‌‌‌​​‌‌​​‌​​​‌‌​​‌​‌​‌‌‌​​‌​​​‌​‌‌​‌​‌‌‌​‌​‌​‌‌​‌​‌‌​‌‌​​​​‌​‌‌​​‌‌‌​‌‌​​​​‌​​‌‌‌​‌​​​‌‌‌​‌​​‌​​​​​‌​‌​‌​‌​‌​​‌​‌‌​‌​​‌‌‌​​‌​​‌‌​​‌‌​‌‌​​​‌​​​‌‌​‌‌​​​‌‌​​​​​‌‌​​‌​​​‌‌​​​‌‌​‌‌​​​‌​​​‌​‌‌​‌​​‌‌​​‌‌​​‌‌​​‌‌​​‌‌​​‌​​‌‌​​‌​​​​‌​‌‌​‌​​‌‌​‌​​​​‌‌‌​​‌​​‌‌​‌‌‌​​‌‌‌​​‌​​‌​‌‌​‌​​‌‌‌​​​​​‌‌​​‌​​‌‌​​​​‌​​‌‌​‌​‌​​‌​‌‌​‌​‌‌​​​​‌​‌‌​​​‌​​​‌‌​‌​​​​‌‌​​​‌​‌‌​​‌​​​‌‌​​​‌‌​‌‌​​​‌‌​​‌‌​​​​​‌‌​​‌‌​​‌‌​​​‌‌​‌‌​​​‌​​‌‌​​‌​​⁠
+import { apiUrl } from '@/lib/api'
+
 /** Built-in avatar images served from the Next.js public folder. */
 export const BUILTIN_AGENT_IMAGES: Record<string, string> = {
   alex: '/agents/agent_alex.png',
@@ -21,7 +23,7 @@ export function resolveAgentAvatar(
     if (avatarUrl.startsWith('http://') || avatarUrl.startsWith('https://')) {
       return avatarUrl
     }
-    const base = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '')
+    const base = apiUrl()
     return avatarUrl.startsWith('/') ? `${base}${avatarUrl}` : `${base}/${avatarUrl}`
   }
   return BUILTIN_AGENT_IMAGES[agentId] || '/agents/agent_alex.png'

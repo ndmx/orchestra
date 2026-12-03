@@ -55,6 +55,28 @@ class MemoryStore:
         tmp = path.with_suffix(f".{os.getpid()}.tmp")
         tmp.write_text(json.dumps(memory.to_dict(), indent=2, ensure_ascii=False))
         tmp.replace(path)
+        self.write_note(memory)
+
+    def write_note(self, memory: RoomMemory) -> Path:
+        """Write the readable copy next to the JSON. Point the folder at a vault
+        and Obsidian (or any notes app that reads a folder) sees the room."""
+        path = self._path(memory.room_id).with_suffix(".md")
+        path.write_text(memory.to_markdown())
+        return path
+
+    def relocate(self, new_dir: Path | str) -> Path:
+        """Switch the memory folder, copying existing rooms that are not already there."""
+        dest = Path(new_dir).expanduser()
+        dest.mkdir(parents=True, exist_ok=True)
+        if dest.resolve() != self._dir.resolve():
+            for src in self._dir.iterdir():
+                if src.suffix not in {".json", ".md"} or not src.is_file():
+                    continue
+                target = dest / src.name
+                if not target.exists():
+                    target.write_bytes(src.read_bytes())
+            self._dir = dest
+        return self._dir
 
     def clear(self, room_id: str) -> bool:
         # Bump the generation so any summarizer update already in flight for this

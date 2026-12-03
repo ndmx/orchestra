@@ -70,10 +70,10 @@ class ScenarioEngine:
 
     # ------------------------------------------------------------------ public
 
-    async def run(self, user_input: str) -> list[AgentResponse]:
+    async def run(self, user_input: str, speaker: str = "guest") -> list[AgentResponse]:
         """Non-streaming: consume the stream, return completed responses."""
         responses: list[AgentResponse] = []
-        async for event in self.run_stream(user_input):
+        async for event in self.run_stream(user_input, speaker=speaker):
             if event.get("type") == "done":
                 responses.append(AgentResponse(
                     agent_name=event["agent_name"],
@@ -86,14 +86,15 @@ class ScenarioEngine:
                 ))
         return responses
 
-    async def run_stream(self, user_input: str) -> AsyncIterator[dict]:
+    async def run_stream(self, user_input: str, speaker: str = "guest") -> AsyncIterator[dict]:
         logger.info(f"[{self.scenario.name}] processing: {user_input[:50]}...")
-        self._log_message("guest", user_input)
-        self.state.voices_heard = ["guest"]
+        who = (speaker or "guest").strip() or "guest"
+        self._log_message(who, user_input)
+        self.state.voices_heard = [who]
         self.state.current_topic = user_input[:100]
 
         for agent in self.agents.values():
-            agent.add_to_memory("user", user_input, "Guest")
+            agent.add_to_memory("user", user_input, who)
 
         background_tasks: dict[int, asyncio.Task] = {}
         bg_steps = {i: s for i, s in enumerate(self.scenario.steps) if s.background}

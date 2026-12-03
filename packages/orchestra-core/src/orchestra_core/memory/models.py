@@ -99,6 +99,40 @@ class RoomMemory:
         return not (self.guest_facts or self.episodes or self.persona_notes
                     or self.persona_tuning)
 
+    def to_markdown(self) -> str:
+        """A note a person can open in Obsidian or any folder of markdown files."""
+        lines = [f"# Orchestra — {self.room_id}", "", "## Facts"]
+        if self.guest_facts:
+            lines.extend(f"- {fact}" for fact in self.guest_facts)
+        else:
+            lines.append("_None yet._")
+        lines.extend(["", "## Episodes"])
+        if not self.episodes:
+            lines.append("_None yet._")
+        for episode in self.episodes:
+            if not isinstance(episode, dict):
+                continue
+            lines.append(f"### {episode.get('topic') or 'Untitled'}")
+            if episode.get("summary"):
+                lines.append(str(episode["summary"]))
+            if episode.get("landing"):
+                lines.extend(["", f"Landing: {episode['landing']}"])
+            lines.append("")
+        lines.append("## Notes")
+        if not self.persona_notes:
+            lines.append("_None yet._")
+        for agent_id, note in self.persona_notes.items():
+            if not isinstance(note, dict):
+                continue
+            lines.append(f"### {agent_id}")
+            if note.get("notes"):
+                lines.append(str(note["notes"]))
+            for stance in note.get("stances") or []:
+                if isinstance(stance, str):
+                    lines.append(f"- {stance}")
+            lines.append("")
+        return "\n".join(lines).rstrip() + "\n"
+
     # --- injection: what each persona is told they remember ---
 
     def brief_for(self, agent_id: str, recent_episodes: int = 3) -> str:

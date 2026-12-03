@@ -1,6 +1,7 @@
 'use client'
 
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react'
+import { apiUrl } from '@/lib/api'
 
 export interface ApiKeys {
   openai: string
@@ -44,7 +45,7 @@ export function ApiKeysProvider({ children }: { children: ReactNode }) {
 
   const refreshServerStatus = async () => {
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api-keys/status`)
+      const response = await fetch(`${apiUrl()}/api-keys/status`)
       if (response.ok) {
         setServerKeys({ ...noServerKeys, ...(await response.json()) })
       }
@@ -64,7 +65,7 @@ export function ApiKeysProvider({ children }: { children: ReactNode }) {
   const clearApiKeys = async () => {
     setApiKeys(defaultKeys)
     try {
-      await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api-keys`, { method: 'DELETE' })
+      await fetch(`${apiUrl()}/api-keys`, { method: 'DELETE' })
     } catch (error) {
       console.error('Failed to clear server keys:', error)
     }

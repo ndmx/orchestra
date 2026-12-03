@@ -10,6 +10,8 @@ import {
 import { useApiKeys } from '@/contexts/ApiKeysContext'
 import { useTheme } from '@/contexts/ThemeContext'
 import { resolveAgentAvatar, isRemoteAvatar } from '@/lib/agentAvatar'
+import { apiUrl } from '@/lib/api'
+import ControlPanel from '@/components/ControlPanel'
 
 /** Subscription OAuth providers supported by the backend */
 export type OAuthProvider = 'xai' | 'openai'
@@ -188,7 +190,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
 
   const fetchAgents = useCallback(async () => {
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/agents`)
+      const res = await fetch(`${apiUrl()}/agents`)
       if (!res.ok) return
       const data: AgentInfo[] = await res.json()
       setPersonas(data)
@@ -210,7 +212,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
 
   const fetchTuning = useCallback(async () => {
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/personas/tuning`)
+      const res = await fetch(`${apiUrl()}/personas/tuning`)
       if (!res.ok) return
       const data = await res.json()
       const t: Record<string, PersonaTuningState> = data?.tuning || {}
@@ -230,7 +232,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
   const fetchAuthStatus = useCallback(async () => {
     setAuthStatusLoading(true)
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/auth/status`)
+      const res = await fetch(`${apiUrl()}/auth/status`)
       if (!res.ok) return
       const data: AuthStatus = await res.json()
       setAuthStatus({
@@ -350,7 +352,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
         if (!loginActiveRef.current) return
         try {
           const res = await fetch(
-            `${process.env.NEXT_PUBLIC_API_URL}/auth/${provider}/poll`,
+            `${apiUrl()}/auth/${provider}/poll`,
             { method: 'POST' },
           )
           if (!loginActiveRef.current) return
@@ -429,7 +431,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
     setAuthError((prev) => ({ ...prev, [provider]: null }))
     try {
       const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/auth/${provider}/start`,
+        `${apiUrl()}/auth/${provider}/start`,
         { method: 'POST' },
       )
       if (!res.ok) throw new Error(await parseErrorDetail(res))
@@ -464,7 +466,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
     setAuthError((prev) => ({ ...prev, [provider]: null }))
     try {
       const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/auth/${provider}/logout`,
+        `${apiUrl()}/auth/${provider}/logout`,
         { method: 'POST' },
       )
       if (!res.ok) throw new Error(await parseErrorDetail(res))
@@ -517,7 +519,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
     setBusy(agentId, 'backing')
     setErr(agentId, null)
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/personas/backing`, {
+      const res = await fetch(`${apiUrl()}/personas/backing`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ agent_id: agentId, provider }),
@@ -560,7 +562,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
     setBusy(agentId, 'rename')
     setErr(agentId, null)
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/personas`, {
+      const res = await fetch(`${apiUrl()}/personas`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ agent_id: agentId, display_name: draft }),
@@ -591,7 +593,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
       const form = new FormData()
       form.append('file', file)
       const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/personas/${agentId}/avatar`,
+        `${apiUrl()}/personas/${agentId}/avatar`,
         { method: 'POST', body: form },
       )
       if (!res.ok) throw new Error(await parseErrorDetail(res))
@@ -616,7 +618,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
     setErr(agentId, null)
     try {
       const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/personas/${agentId}/avatar/generate`,
+        `${apiUrl()}/personas/${agentId}/avatar/generate`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -638,7 +640,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
     setBusy(agentId, 'reset')
     setErr(agentId, null)
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/personas/${agentId}`, {
+      const res = await fetch(`${apiUrl()}/personas/${agentId}`, {
         method: 'DELETE',
       })
       if (!res.ok) throw new Error(await parseErrorDetail(res))
@@ -663,7 +665,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
     setBusy(agentId, 'tuning')
     setErr(agentId, null)
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/personas/${agentId}/tuning`, {
+      const res = await fetch(`${apiUrl()}/personas/${agentId}/tuning`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode }),
@@ -682,7 +684,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
     setBusy(agentId, 'tuning')
     setErr(agentId, null)
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/personas/${agentId}/tuning`, {
+      const res = await fetch(`${apiUrl()}/personas/${agentId}/tuning`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ overlay: overlayDrafts[agentId] ?? '' }),
@@ -702,7 +704,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
     setErr(agentId, null)
     try {
       const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/personas/${agentId}/tuning/resolve`,
+        `${apiUrl()}/personas/${agentId}/tuning/resolve`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -810,7 +812,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
       if (providerApiKey.trim()) {
         body.api_key = providerApiKey.trim()
       }
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/providers`, {
+      const res = await fetch(`${apiUrl()}/providers`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -846,7 +848,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
   const handleRemoveProvider = async (agentId: string) => {
     setProviderError(null)
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/providers/${agentId}`, {
+      const res = await fetch(`${apiUrl()}/providers/${agentId}`, {
         method: 'DELETE',
       })
       if (!res.ok) {
@@ -965,6 +967,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
 
           {/* Body */}
           <div className="p-6 space-y-6">
+            <ControlPanel />
             {/* Info box */}
             <div className="theme-card p-4 border-l-4" style={{ borderLeftColor: 'var(--theme-accent)' }}>
               <div className="flex gap-3">

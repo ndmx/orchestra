@@ -20,6 +20,8 @@ build/
 
 # Chats / sessions
 chats/
+services/conductor/control.json
+services/conductor/memory/
 
 # Node
 node_modules/

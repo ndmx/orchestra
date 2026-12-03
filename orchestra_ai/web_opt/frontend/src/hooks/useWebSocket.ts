@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { wsUrl } from '@/lib/api'
 
 export interface AgentActivity {
   speaking: boolean
@@ -36,6 +37,9 @@ interface WebSocketOptions {
   scenario?: string
   /** Optional cast filter — agent ids to include. Omitted/empty = full available cast. */
   cast?: string[]
+  /** Shared room code. Undefined while the page is still loading it. */
+  room?: string | null
+  roomReady?: boolean
 }
 
 export function useWebSocket(options: WebSocketOptions) {
@@ -55,6 +59,7 @@ export function useWebSocket(options: WebSocketOptions) {
   const optionsRef = useRef(options)
   const scenarioRef = useRef(options.scenario || 'podcast_panel')
   const castRef = useRef<string[]>(options.cast || [])
+  const roomRef = useRef<string | null>(options.room || null)
   const sessionIdRef = useRef<string | null>(null)
   // When true, close is intentional (scenario/cast change / unmount) — skip auto-reconnect
   const intentionalCloseRef = useRef(false)
@@ -62,6 +67,7 @@ export function useWebSocket(options: WebSocketOptions) {
   optionsRef.current = options
   scenarioRef.current = options.scenario || 'podcast_panel'
   castRef.current = options.cast || []
+  roomRef.current = options.room || null
 
   const resetActivity = useCallback(() => {
     setAgentActivity({})
@@ -109,16 +115,19 @@ export function useWebSocket(options: WebSocketOptions) {
     if (sessionIdRef.current) {
       params.set('session_id', sessionIdRef.current)
     }
-    if (castRef.current.length > 0) {
+    if (castRef.current.length > 0 && !roomRef.current) {
       params.set('cast', castRef.current.join(','))
     }
+    if (roomRef.current) {
+      params.set('room', roomRef.current)
+    }
 
-    const wsUrl = `${process.env.NEXT_PUBLIC_WS_URL}/ws/chat?${params.toString()}`
+    const socketUrl = `${wsUrl()}/ws/chat?${params.toString()}`
 
-    console.log('Connecting to WebSocket:', wsUrl)
+    console.log('Connecting to WebSocket:', socketUrl)
 
     try {
-      const ws = new WebSocket(wsUrl)
+      const ws = new WebSocket(socketUrl)
 
       ws.onopen = () => {
         console.log('WebSocket connected')
@@ -263,7 +272,8 @@ export function useWebSocket(options: WebSocketOptions) {
   const sendMessage = useCallback((content: string) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       console.log('Sending message:', content.substring(0, 50))
-      wsRef.current.send(JSON.stringify({ content }))
+      const speaker = window.localStorage.getItem('orchestra-display-name') || undefined
+      wsRef.current.send(JSON.stringify({ content, speaker }))
     } else {
       console.error('WebSocket not connected, state:', wsRef.current?.readyState)
     }
@@ -272,7 +282,9 @@ export function useWebSocket(options: WebSocketOptions) {
   // Initial connect + reconnect when scenario or cast filter changes
   const requestedScenario = options.scenario || 'podcast_panel'
   const requestedCastKey = (options.cast || []).slice().sort().join(',')
+  const roomKey = options.room || ''
   useEffect(() => {
+    if (!options.roomReady) return
     // Reset session-scoped state on scenario / cast switch
     setCast([])
     setBlind(false)
@@ -290,7 +302,7 @@ export function useWebSocket(options: WebSocketOptions) {
       clearTimeout(timer)
       disconnect()
     }
-  }, [requestedScenario, requestedCastKey, connect, disconnect, resetActivity])
+  }, [requestedScenario, requestedCastKey, roomKey, options.roomReady, connect, disconnect, resetActivity])
 
   const clearReveal = useCallback(() => {
     setReveal(null)

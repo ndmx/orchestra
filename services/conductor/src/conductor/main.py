@@ -227,9 +227,18 @@ def _cast_members(session, include_provenance: bool) -> list[CastMember]:
     return members
 
 
+try:
+    from . import control
+except ImportError:
+    import control
+
+control.bind(sessions, memory)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     _load_tokens()
+    control.ensure_room()
     logger.info("Orchestra backend ready (sessions are created per client)")
     yield
 
@@ -243,13 +252,16 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
-    allow_credentials=True,
+    # The page may run on another computer and point at this conductor.
+    # There is no cookie session; the room token is the credential.
+    allow_origins=["*"],
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 app.mount("/avatars", StaticFiles(directory=AVATARS_DIR), name="avatars")
+app.include_router(control.router)
 
 
 # --- Routes ---
@@ -349,23 +361,56 @@ async def chat(message: ChatMessage):
 
 @app.websocket("/ws/chat")
 async def websocket_chat(websocket: WebSocket):
-    """Streaming endpoint. Optional ?session_id= resumes an existing session."""
+    """Streaming endpoint. Optional ?room= joins that room's shared session."""
     await websocket.accept()
-    cast_param = websocket.query_params.get("cast")  # e.g. "alex,elena,rico"
-    session = sessions.get_or_create(
-        websocket.query_params.get("session_id"),
-        scenario=websocket.query_params.get("scenario", "podcast_panel"),
-        cast_filter=[c.strip() for c in cast_param.split(",")] if cast_param else None,
-    )
+    room_code = (websocket.query_params.get("room") or "").strip().lower()
+    room = control._hub().get(room_code) if room_code else None
+    if room_code and room is None:
+        await websocket.send_json(ErrorEvent(message="Unknown room code").to_wire())
+        await websocket.close(code=4404)
+        return
+    if room is not None:
+        session = sessions.get(room.session_id)
+        if session is None:
+            session = sessions.create(
+                scenario=room.scenario, cast_filter=room.cast or None,
+            )
+            room.session_id = session.id
+        control._hub().attach(room, websocket)
+
+        async def emit(payload, exclude_self: bool = False):
+            await control._hub().broadcast(
+                room.code, payload, exclude=websocket if exclude_self else None,
+            )
+    else:
+        cast_param = websocket.query_params.get("cast")  # e.g. "alex,elena,rico"
+        session = sessions.get_or_create(
+            websocket.query_params.get("session_id"),
+            scenario=websocket.query_params.get("scenario", "podcast_panel"),
+            cast_filter=[c.strip() for c in cast_param.split(",")] if cast_param else None,
+        )
+
+        async def emit(payload, exclude_self: bool = False):
+            if not exclude_self:
+                await websocket.send_json(payload)
     sid = session.id
-    await websocket.send_json(SessionCreatedEvent(
+    await emit(SessionCreatedEvent(
         session_id=sid, scenario=session.scenario,
         recap=session.memory.recap(),
     ).to_wire())
-    blind = session.orchestrator.scenario.blind
-    await websocket.send_json(CastEvent(
+    try:
+        blind = session.orchestrator.scenario.blind
+        cast_members = _cast_members(session, include_provenance=not blind)
+    except ValueError as exc:
+        # No keyed speaker yet. Keep the socket up so Settings, a guest, and an
+        # outside agent can still use the room.
+        logger.warning(f"Session {sid} has no usable speakers: {exc}")
+        await emit(ErrorEvent(message=str(exc)).to_wire())
+        blind = False
+        cast_members = []
+    await emit(CastEvent(
         blind=blind,
-        agents=_cast_members(session, include_provenance=not blind),
+        agents=cast_members,
     ).to_wire())
     logger.info(f"WebSocket connected to session {sid} (blind={blind})")
 
@@ -382,15 +427,22 @@ async def websocket_chat(websocket: WebSocket):
             if not user_input:
                 continue
 
-            session.action.add_message("guest", user_input,
+            speaker = (message.get("speaker") or "guest").strip() or "guest"
+            session.action.add_message(speaker, user_input,
                                        session.orchestrator.state.phase.value)
-            await websocket.send_json(AckEvent(content=user_input).to_wire())
+            await emit(AckEvent(content=user_input).to_wire())
+            await emit(
+                {"type": "guest_message", "speaker": speaker, "content": user_input},
+                exclude_self=True,
+            )
 
             agent_content.clear()
             agent_meta.clear()
 
             try:
-                async for event in session.orchestrator.process_user_input_stream(user_input):
+                async for event in session.orchestrator.process_user_input_stream(
+                    user_input, speaker=speaker,
+            ):
                     etype = event.get("type")
                     agent_id = (event.get("agent_name") or "").lower()
 
@@ -399,7 +451,7 @@ async def websocket_chat(websocket: WebSocket):
                             "thinking": event["data"],
                             "agent_role": event.get("agent_role", ""),
                         }
-                        await websocket.send_json(AgentStartEvent(
+                        await emit(AgentStartEvent(
                             agent_id=agent_id,
                             agent_name=event["agent_name"],
                             agent_role=event.get("agent_role", ""),
@@ -411,13 +463,13 @@ async def websocket_chat(websocket: WebSocket):
                         if agent_id not in agent_meta:
                             agent_meta[agent_id] = {"thinking": "",
                                                     "agent_role": event.get("agent_role", "")}
-                            await websocket.send_json(AgentStartEvent(
+                            await emit(AgentStartEvent(
                                 agent_id=agent_id,
                                 agent_name=event["agent_name"],
                                 agent_role=event.get("agent_role", ""),
                                 timestamp=datetime.now().isoformat(),
                             ).to_wire())
-                        await websocket.send_json(AgentMetadataEvent(
+                        await emit(AgentMetadataEvent(
                             agent_id=agent_id,
                             signal=event.get("signal", "none"),
                             urgency=event.get("urgency", 1),
@@ -426,13 +478,13 @@ async def websocket_chat(websocket: WebSocket):
 
                     elif etype == "content_chunk":
                         agent_content[agent_id] = agent_content.get(agent_id, "") + event["data"]
-                        await websocket.send_json(ContentChunkEvent(
+                        await emit(ContentChunkEvent(
                             agent_id=agent_id, chunk=event["data"],
                         ).to_wire())
 
                     elif etype == "done":
                         full = event.get("full_content", "") or agent_content.get(agent_id, "")
-                        await websocket.send_json(AgentDoneEvent(
+                        await emit(AgentDoneEvent(
                             agent_id=agent_id, full_content=full,
                         ).to_wire())
                         meta = agent_meta.get(agent_id, {})
@@ -443,20 +495,20 @@ async def websocket_chat(websocket: WebSocket):
                         agent_content.pop(agent_id, None)
 
                     elif etype == "error":
-                        await websocket.send_json(AgentErrorEvent(
+                        await emit(AgentErrorEvent(
                             agent_id=agent_id or "unknown",
                             message=event.get("data", "Unknown error"),
                         ).to_wire())
 
                     elif etype == "agent_removed":
-                        await websocket.send_json(AgentRemovedEvent(
+                        await emit(AgentRemovedEvent(
                             agent_id=agent_id,
                             agent_name=event.get("agent_name", ""),
                             reason=event.get("reason", ""),
                         ).to_wire())
 
                     elif etype == "phase":
-                        await websocket.send_json(PhaseChangedEvent(
+                        await emit(PhaseChangedEvent(
                             phase=event.get("phase", ""),
                         ).to_wire())
 
@@ -469,21 +521,27 @@ async def websocket_chat(websocket: WebSocket):
                         # Blind Panel: reveal provenance after the first landing
                         if session.orchestrator.scenario.blind and not session.revealed:
                             session.revealed = True
-                            await websocket.send_json(RevealEvent(
+                            await emit(RevealEvent(
                                 agents=_cast_members(session, include_provenance=True),
                             ).to_wire())
-                        await websocket.send_json(DoneEvent().to_wire())
+                        await emit(DoneEvent().to_wire())
 
             except Exception as e:
                 logger.exception("Error processing user input")
-                await websocket.send_json(ErrorEvent(message=str(e)).to_wire())
+                await emit(ErrorEvent(message=str(e)).to_wire())
 
     except WebSocketDisconnect:
         logger.info(f"WebSocket disconnected from session {sid}")
-        sessions.close(sid)
+        if room is not None:
+            control._hub().detach(room, websocket)
+        else:
+            sessions.close(sid)
     except Exception:
         logger.exception("WebSocket error")
-        sessions.close(sid)
+        if room is not None:
+            control._hub().detach(room, websocket)
+        else:
+            sessions.close(sid)
 
 
 @app.post("/reset")
