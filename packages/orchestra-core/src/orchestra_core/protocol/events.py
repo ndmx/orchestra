@@ -130,6 +130,67 @@ class ErrorEvent(_Event):
     message: str
 
 
+class CallPeerInfo(BaseModel):
+    """Someone else attached to this room's call."""
+
+    id: str
+    name: str
+    mic: bool = False
+    camera: bool = False
+    in_call: bool = False
+
+
+class SdpDescription(BaseModel):
+    type: Literal["offer", "answer"]
+    sdp: str
+
+
+class IceCandidateMessage(BaseModel):
+    candidate: str
+    sdpMid: Optional[str] = None
+    sdpMLineIndex: Optional[int] = None
+
+
+class CallHelloEvent(_Event):
+    """Tells this browser its own id and who is already here."""
+
+    type: Literal["call_hello"] = "call_hello"
+    peer_id: str
+    peers: list[CallPeerInfo] = []
+
+
+class PeerJoinedEvent(_Event):
+    type: Literal["peer_joined"] = "peer_joined"
+    peer_id: str
+    name: str
+
+
+class PeerLeftEvent(_Event):
+    type: Literal["peer_left"] = "peer_left"
+    peer_id: str
+
+
+class PeerStateEvent(_Event):
+    """Mic, camera, and whether this person is on the call."""
+
+    type: Literal["peer_state"] = "peer_state"
+    peer_id: str
+    name: str
+    mic: bool = False
+    camera: bool = False
+    in_call: bool = False
+
+
+class WebRtcSignalEvent(_Event):
+    """One offer, answer, or ICE candidate, relayed to a single peer."""
+
+    type: Literal["webrtc_signal"] = "webrtc_signal"
+    from_peer: str
+    kind: Literal["offer", "answer", "ice"]
+    sdp: Optional[SdpDescription] = None
+    candidate: Optional[IceCandidateMessage] = None
+
+
 Event = Annotated[
     Union[
         SessionCreatedEvent,
@@ -145,6 +206,11 @@ Event = Annotated[
         PhaseChangedEvent,
         DoneEvent,
         ErrorEvent,
+        CallHelloEvent,
+        PeerJoinedEvent,
+        PeerLeftEvent,
+        PeerStateEvent,
+        WebRtcSignalEvent,
     ],
     Field(discriminator="type"),
 ]

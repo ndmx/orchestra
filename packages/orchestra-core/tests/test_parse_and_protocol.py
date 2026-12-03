@@ -51,6 +51,26 @@ def test_protocol_round_trip():
     assert event.to_wire()["wants_floor"] is True
 
 
+def test_call_signal_round_trip():
+    wire = {
+        "type": "webrtc_signal",
+        "from_peer": "ada",
+        "kind": "offer",
+        "sdp": {"type": "offer", "sdp": "v=0"},
+    }
+    event = parse_event(wire)
+    assert event.from_peer == "ada"
+    assert event.to_wire()["sdp"]["type"] == "offer"
+
+    hello = parse_event({
+        "type": "call_hello",
+        "peer_id": "grace",
+        "peers": [{"id": "ada", "name": "Ada", "mic": True, "in_call": True}],
+    })
+    assert hello.peers[0].name == "Ada"
+    assert hello.to_wire()["peers"][0]["in_call"] is True
+
+
 def test_protocol_rejects_unknown_type():
     with pytest.raises(Exception):
         parse_event({"type": "not_a_real_event"})

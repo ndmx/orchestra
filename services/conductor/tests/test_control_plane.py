@@ -56,6 +56,63 @@ def test_room_join_floor_and_turn():
         assert added.json()["kind"] == "external"
 
 
+def _until(ws, type_name, forbid=()):
+    seen = []
+    for _ in range(40):
+        message = ws.receive_json()
+        seen.append(message.get("type"))
+        assert message.get("type") not in forbid, message
+        if message.get("type") == type_name:
+            return message
+    raise AssertionError(f"no {type_name} in {seen}")
+
+
+def test_room_call_relays_webrtc_to_the_other_person():
+    with TestClient(main.app) as client:
+        code = client.post("/rooms").json()["code"]
+        with client.websocket_connect(f"/ws/chat?room={code}&name=Ada") as ada:
+            ada_hello = _until(ada, "call_hello")
+            ada_id = ada_hello["peer_id"]
+            with client.websocket_connect(f"/ws/chat?room={code}&name=Grace") as grace:
+                joined = _until(ada, "peer_joined")
+                assert joined["name"] == "Grace"
+                grace_hello = _until(grace, "call_hello")
+                grace_id = grace_hello["peer_id"]
+                assert any(peer["id"] == ada_id and peer["name"] == "Ada" for peer in grace_hello["peers"])
+
+                ada.send_json({
+                    "type": "webrtc_signal",
+                    "to": grace_id,
+                    "kind": "offer",
+                    "sdp": {"type": "offer", "sdp": "v=0"},
+                })
+                ada.send_json({
+                    "type": "webrtc_signal",
+                    "to": grace_id,
+                    "kind": "offer",
+                    "sdp": {"type": "offer", "sdp": "x" * 40000},
+                })
+                ada.send_json({
+                    "type": "call_state",
+                    "name": "Ada Lovelace",
+                    "mic": True,
+                    "camera": False,
+                    "in_call": True,
+                })
+                signal = _until(grace, "webrtc_signal", forbid=())
+                assert signal["from_peer"] == ada_id
+                assert signal["kind"] == "offer"
+                assert signal["sdp"]["sdp"] == "v=0"
+                state = _until(grace, "peer_state", forbid=("webrtc_signal",))
+                assert state["peer_id"] == ada_id
+                assert state["name"] == "Ada Lovelace"
+                assert state["mic"] is True
+                assert state["in_call"] is True
+
+            left = _until(ada, "peer_left")
+            assert left["peer_id"] == grace_id
+
+
 def test_settings_memory_folder_and_model():
     with TestClient(main.app) as client:
         vault = _TMP / "vault"

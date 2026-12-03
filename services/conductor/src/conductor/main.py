@@ -43,11 +43,16 @@ from orchestra_core.protocol import (
     AgentMetadataEvent,
     AgentRemovedEvent,
     AgentStartEvent,
+    CallHelloEvent,
+    CallPeerInfo,
     CastEvent,
     CastMember,
     ContentChunkEvent,
     DoneEvent,
     ErrorEvent,
+    PeerJoinedEvent,
+    PeerLeftEvent,
+    PeerStateEvent,
     PhaseChangedEvent,
     RevealEvent,
     SessionCreatedEvent,
@@ -369,6 +374,8 @@ async def websocket_chat(websocket: WebSocket):
         await websocket.send_json(ErrorEvent(message="Unknown room code").to_wire())
         await websocket.close(code=4404)
         return
+    peer_id = None
+    call_name = "Guest"
     if room is not None:
         session = sessions.get(room.session_id)
         if session is None:
@@ -377,6 +384,11 @@ async def websocket_chat(websocket: WebSocket):
             )
             room.session_id = session.id
         control._hub().attach(room, websocket)
+        call_peer = control._hub().open_call_peer(
+            room, websocket, websocket.query_params.get("name"),
+        )
+        peer_id = call_peer.id
+        call_name = call_peer.name
 
         async def emit(payload, exclude_self: bool = False):
             await control._hub().broadcast(
@@ -412,6 +424,14 @@ async def websocket_chat(websocket: WebSocket):
         blind=blind,
         agents=cast_members,
     ).to_wire())
+    if room is not None and peer_id:
+        await websocket.send_json(CallHelloEvent(
+            peer_id=peer_id,
+            peers=[CallPeerInfo(**row) for row in control._hub().call_roster(room, exclude=peer_id)],
+        ).to_wire())
+        await control._hub().broadcast_call(room, PeerJoinedEvent(
+            peer_id=peer_id, name=call_name,
+        ).to_wire(), exclude=peer_id)
     logger.info(f"WebSocket connected to session {sid} (blind={blind})")
 
     # Accumulate streamed content PER AGENT: the heat phase interleaves multiple
@@ -423,6 +443,10 @@ async def websocket_chat(websocket: WebSocket):
         while True:
             data = await websocket.receive_text()
             message = json.loads(data)
+            if not isinstance(message, dict):
+                continue
+            if await _handle_call(room, peer_id, message):
+                continue
             user_input = message.get("content", "")
             if not user_input:
                 continue
@@ -533,15 +557,54 @@ async def websocket_chat(websocket: WebSocket):
     except WebSocketDisconnect:
         logger.info(f"WebSocket disconnected from session {sid}")
         if room is not None:
-            control._hub().detach(room, websocket)
+            await _drop_call_peer(room, websocket, peer_id)
         else:
             sessions.close(sid)
     except Exception:
         logger.exception("WebSocket error")
         if room is not None:
-            control._hub().detach(room, websocket)
+            await _drop_call_peer(room, websocket, peer_id)
         else:
             sessions.close(sid)
+
+
+async def _handle_call(room, peer_id: Optional[str], message: dict) -> bool:
+    """Relay a call signal or presence update. Returns True when the message was a call message."""
+    if room is None or not peer_id:
+        return message.get("type") in ("webrtc_signal", "call_state")
+    kind = message.get("type")
+    if kind == "webrtc_signal":
+        relay = control.sanitize_signal(peer_id, message)
+        if relay is not None:
+            target, payload = relay
+            await control._hub().send_call_peer(room, target, payload)
+        return True
+    if kind == "call_state":
+        peer = room.call_peers.get(peer_id)
+        if peer is None:
+            return True
+        if isinstance(message.get("name"), str):
+            peer.name = control.clean_call_name(message.get("name"))
+        peer.mic = bool(message.get("mic"))
+        peer.camera = bool(message.get("camera"))
+        peer.in_call = bool(message.get("in_call"))
+        await control._hub().broadcast_call(room, PeerStateEvent(
+            peer_id=peer.id,
+            name=peer.name,
+            mic=peer.mic,
+            camera=peer.camera,
+            in_call=peer.in_call,
+        ).to_wire(), exclude=peer.id)
+        return True
+    return False
+
+
+async def _drop_call_peer(room, websocket, peer_id: Optional[str]) -> None:
+    control._hub().detach(room, websocket)
+    if not peer_id or peer_id not in room.call_peers:
+        return
+    control._hub().drop_call_peer(room, peer_id)
+    await control._hub().broadcast_call(room, PeerLeftEvent(peer_id=peer_id).to_wire())
 
 
 @app.post("/reset")

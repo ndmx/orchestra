@@ -9,7 +9,9 @@ import TypingIndicator from '@/components/TypingIndicator'
 import SettingsModal from '@/components/SettingsModal'
 import type { AgentInfo } from '@/components/SettingsModal'
 import StageView from '@/components/stage/StageView'
+import RoomCall from '@/components/stage/RoomCall'
 import { useWebSocket } from '@/hooks/useWebSocket'
+import { isCallEvent, useRoomCall } from '@/hooks/useRoomCall'
 import type { CastAgent } from '@/hooks/useWebSocket'
 import { useTheme } from '@/contexts/ThemeContext'
 import { useApiKeys } from '@/contexts/ApiKeysContext'
@@ -100,6 +102,7 @@ export default function Home() {
     }
   } | null>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const callIngestRef = useRef<(data: { type?: string }) => void>(() => {})
   const isStage = viewMode === 'stage'
 
   const fetchAgents = useCallback(async () => {
@@ -177,6 +180,10 @@ export default function Home() {
   }
   
   const handleWebSocketMessage = useCallback((data: any) => {
+    if (isCallEvent(data)) {
+      callIngestRef.current(data)
+      return
+    }
     if (data.type === 'agent_start') {
       setActiveAgent(data.agent_id)
       setMessages(prev => [...prev, {
@@ -274,6 +281,7 @@ export default function Home() {
 
   const {
     sendMessage,
+    sendRaw,
     isConnected,
     isProcessing,
     agentActivity,
@@ -288,6 +296,8 @@ export default function Home() {
     room: roomCode,
     roomReady,
   })
+  const call = useRoomCall(sendRaw)
+  callIngestRef.current = call.ingest
 
   useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages])
 
@@ -650,6 +660,8 @@ export default function Home() {
             </div>
           </div>
         )}
+
+        <RoomCall roomCode={roomCode} call={call} />
 
         {/* Connection warning when offline */}
         {!isConnected && (

@@ -49,6 +49,27 @@ class Participant:
 
 
 @dataclass
+class CallPeer:
+    """A browser attached to the room. Media goes peer to peer; this only introduces them."""
+
+    id: str
+    name: str
+    websocket: object
+    mic: bool = False
+    camera: bool = False
+    in_call: bool = False
+
+    def info(self) -> dict:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "mic": self.mic,
+            "camera": self.camera,
+            "in_call": self.in_call,
+        }
+
+
+@dataclass
 class Room:
     code: str
     session_id: str
@@ -59,6 +80,7 @@ class Room:
     seats: dict[str, Seat] = field(default_factory=dict)
     floor_seat: Optional[str] = None
     sockets: list = field(default_factory=list)
+    call_peers: dict[str, CallPeer] = field(default_factory=dict)
     home: bool = False
 
     def public(self, include_host_token: bool = False) -> dict:
@@ -117,6 +139,92 @@ class RoomHub:
                 dead.append(socket)
         for socket in dead:
             self.detach(room, socket)
+
+    def open_call_peer(self, room: Room, websocket, name: str) -> CallPeer:
+        peer = CallPeer(id=secrets.token_hex(8), name=clean_call_name(name), websocket=websocket)
+        room.call_peers[peer.id] = peer
+        return peer
+
+    def drop_call_peer(self, room: Room, peer_id: str) -> None:
+        room.call_peers.pop(peer_id, None)
+
+    def call_roster(self, room: Room, exclude: Optional[str] = None) -> list[dict]:
+        return [peer.info() for peer in room.call_peers.values() if peer.id != exclude]
+
+    async def send_call_peer(self, room: Room, peer_id: str, payload: dict) -> bool:
+        peer = room.call_peers.get(peer_id)
+        if peer is None:
+            return False
+        try:
+            await peer.websocket.send_json(payload)
+        except Exception:
+            self.drop_call_peer(room, peer_id)
+            return False
+        return True
+
+    async def broadcast_call(self, room: Room, payload: dict, exclude: Optional[str] = None) -> None:
+        dead = []
+        for peer in list(room.call_peers.values()):
+            if peer.id == exclude:
+                continue
+            try:
+                await peer.websocket.send_json(payload)
+            except Exception:
+                dead.append(peer.id)
+        for peer_id in dead:
+            self.drop_call_peer(room, peer_id)
+
+
+def clean_call_name(name: Optional[str]) -> str:
+    cleaned = " ".join(str(name or "").split())[:24]
+    if not cleaned or not cleaned.replace(" ", "").isalnum():
+        return "Guest"
+    return cleaned
+
+
+def sanitize_signal(sender: str, message: dict) -> Optional[tuple[str, dict]]:
+    """Return (target peer id, wire payload) or None when the signal is unusable."""
+    kind = message.get("kind")
+    target = message.get("to")
+    if kind not in ("offer", "answer", "ice"):
+        return None
+    if not isinstance(target, str) or not target or target == sender or len(target) > 64:
+        return None
+    if kind in ("offer", "answer"):
+        sdp = message.get("sdp")
+        if not isinstance(sdp, dict):
+            return None
+        sdp_type = sdp.get("type")
+        sdp_text = sdp.get("sdp")
+        if sdp_type not in ("offer", "answer") or not isinstance(sdp_text, str):
+            return None
+        if len(sdp_text) > 32000 or "\x00" in sdp_text:
+            return None
+        return target, {
+            "type": "webrtc_signal",
+            "from_peer": sender,
+            "kind": kind,
+            "sdp": {"type": sdp_type, "sdp": sdp_text},
+        }
+    candidate = message.get("candidate")
+    if not isinstance(candidate, dict):
+        return None
+    cand = candidate.get("candidate")
+    if not isinstance(cand, str) or not cand or len(cand) > 2000 or "\x00" in cand:
+        return None
+    ice: dict = {"candidate": cand}
+    mid = candidate.get("sdpMid")
+    if isinstance(mid, str) and len(mid) <= 32:
+        ice["sdpMid"] = mid
+    index = candidate.get("sdpMLineIndex")
+    if isinstance(index, int) and not isinstance(index, bool) and 0 <= index <= 64:
+        ice["sdpMLineIndex"] = index
+    return target, {
+        "type": "webrtc_signal",
+        "from_peer": sender,
+        "kind": "ice",
+        "candidate": ice,
+    }
 
 
 def bind(sessions, memory) -> None:

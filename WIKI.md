@@ -246,6 +246,13 @@ WebSocket (`protocol/events.py`) — no ad-hoc JSON. Key events:
 `agent_metadata` · `content_chunk` · `agent_done` · `agent_error` ·
 `agent_removed` · `phase_changed` · `done` · `error`.
 
+A room call adds `call_hello` · `peer_joined` · `peer_left` · `peer_state` ·
+`webrtc_signal`. Those events only introduce the browsers. Mic and camera then
+travel directly between them with WebRTC, using a public STUN server so a
+typical home network can connect. A strict firewall can still block that direct
+path; the show itself keeps running over the room socket. One conductor still
+owns the transcript.
+
 The REST side of the conductor handles keys, personas, avatars, custom providers,
 OAuth sign-in, persona tuning, and memory.
 
@@ -255,6 +262,9 @@ OAuth sign-in, persona tuning, and memory.
 
 Next.js app in `orchestra_ai/web_opt/frontend`.
 
+- **Room call** — people in the same room can step on mic and camera. The strip
+  above the stage shows who is here. "Step off" leaves the call and stays on
+  the show.
 - **Stage view** — personas are rendered as *characters* (framed portraits with
   per-persona idle drift; the speaker warms and leans in with an equalizer),
   not chat bubbles. Editorial serif names, flip-for-reveal in Blind Panel.

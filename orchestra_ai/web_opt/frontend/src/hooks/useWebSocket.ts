@@ -120,6 +120,8 @@ export function useWebSocket(options: WebSocketOptions) {
     }
     if (roomRef.current) {
       params.set('room', roomRef.current)
+      const name = window.localStorage.getItem('orchestra-display-name')
+      if (name) params.set('name', name)
     }
 
     const socketUrl = `${wsUrl()}/ws/chat?${params.toString()}`
@@ -279,6 +281,12 @@ export function useWebSocket(options: WebSocketOptions) {
     }
   }, [])
 
+  const sendRaw = useCallback((payload: Record<string, unknown>) => {
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify(payload))
+    }
+  }, [])
+
   // Initial connect + reconnect when scenario or cast filter changes
   const requestedScenario = options.scenario || 'podcast_panel'
   const requestedCastKey = (options.cast || []).slice().sort().join(',')
@@ -312,6 +320,7 @@ export function useWebSocket(options: WebSocketOptions) {
     isConnected,
     isProcessing,
     sendMessage,
+    sendRaw,
     reconnect: () => connect({ force: true }),
     agentActivity,
     cast,
