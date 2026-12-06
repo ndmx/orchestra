@@ -11,11 +11,14 @@ import json
 import os
 import secrets
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
+
+from conductor import updates as update_check
 
 BUILTIN_SEATS = ("alex", "pat", "elena", "rico", "leo")
 SCENARIOS = ("podcast_panel", "blind_panel", "chat_1on1")
@@ -483,6 +486,12 @@ class SettingsUpdate(BaseModel):
     memory_dir: Optional[str] = None
     public_url: Optional[str] = None
     ice_servers: Optional[str] = None
+    updates_automatic: Optional[bool] = None
+
+
+class UpdatesCheckBody(BaseModel):
+    automatic: Optional[bool] = None
+    dismiss: bool = False
 
 
 class ModelUpdate(BaseModel):
@@ -532,10 +541,20 @@ def _apply_show(room: Room, scenario: Optional[str], cast: Optional[list[str]]) 
         session.rebuild()
 
 
+def _updates_prefs() -> dict:
+    saved = _state.setdefault("saved", {})
+    prefs = saved.get("updates")
+    if not isinstance(prefs, dict):
+        prefs = {"automatic": False, "last_checked": "", "dismissed_tag": ""}
+        saved["updates"] = prefs
+    return prefs
+
+
 @router.get("/settings")
 async def get_settings():
     room = ensure_room()
     saved = _state.get("saved") or {}
+    prefs = _updates_prefs()
     return {
         "scenario": room.scenario,
         "cast": room.cast,
@@ -544,6 +563,12 @@ async def get_settings():
         "room_code": room.code,
         "ice_servers": saved.get("ice_servers") or "",
         "seats": seat_catalog(),
+        "app_version": update_check.APP_VERSION,
+        "updates": {
+            "automatic": bool(prefs.get("automatic")),
+            "last_checked": prefs.get("last_checked") or "",
+            "dismissed_tag": prefs.get("dismissed_tag") or "",
+        },
     }
 
 
@@ -570,9 +595,46 @@ async def put_settings(body: SettingsUpdate):
                 detail="Use lines like stun:host:3478 or turn:host:3478 user password",
             )
         _state.setdefault("saved", {})["ice_servers"] = text
+    if body.updates_automatic is not None:
+        prefs = _updates_prefs()
+        prefs["automatic"] = bool(body.updates_automatic)
     _apply_show(room, body.scenario, body.cast)
     _save()
     return await get_settings()
+
+
+@router.get("/updates/status")
+async def updates_status():
+    prefs = _updates_prefs()
+    out = {
+        "ok": True,
+        "app_version": update_check.APP_VERSION,
+        "automatic": bool(prefs.get("automatic")),
+        "last_checked": prefs.get("last_checked") or "",
+        "dismissed_tag": prefs.get("dismissed_tag") or "",
+    }
+    if prefs.get("automatic"):
+        check = update_check.check_for_update()
+        out.update(check)
+        out["dismissed"] = prefs.get("dismissed_tag") == check.get("latest_tag")
+    return out
+
+
+@router.post("/updates/check")
+async def updates_check(body: UpdatesCheckBody | None = None):
+    body = body or UpdatesCheckBody()
+    prefs = _updates_prefs()
+    if body.automatic is not None:
+        prefs["automatic"] = bool(body.automatic)
+    result = update_check.check_for_update()
+    prefs["last_checked"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    if body.dismiss and result.get("latest_tag"):
+        prefs["dismissed_tag"] = str(result.get("latest_tag"))
+    _save()
+    result["automatic"] = bool(prefs.get("automatic"))
+    result["last_checked"] = prefs.get("last_checked") or ""
+    result["dismissed"] = prefs.get("dismissed_tag") == result.get("latest_tag")
+    return result
 
 
 @router.put("/seats/{agent_id}")

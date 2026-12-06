@@ -67,6 +67,7 @@ export default function Home() {
   const [chats, setChats] = useState<ChatSummary[]>([])
   const [currentChatId, setCurrentChatId] = useState<string | null>(null)
   const [showSettings, setShowSettings] = useState(false)
+  const [updateBanner, setUpdateBanner] = useState<{ tag: string; url: string; current: string } | null>(null)
   const [scenarioMode, setScenarioMode] = useState<ScenarioMode>('podcast_panel')
   const [roomCode, setRoomCode] = useState<string | null>(null)
   const [roomReady, setRoomReady] = useState(false)
@@ -131,6 +132,18 @@ export default function Home() {
       })
       .catch(() => {})
       .finally(() => setRoomReady(true))
+    fetch(`${apiUrl()}/updates/status`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.ok && data.update_available && !data.dismissed) {
+          setUpdateBanner({
+            tag: String(data.latest_tag || ''),
+            url: String(data.release_url || 'https://github.com/ndmx/orchestra/releases/latest'),
+            current: String(data.current_version || ''),
+          })
+        }
+      })
+      .catch(() => {})
   }, [fetchAgents])
 
   // Sync API keys with backend when they change
@@ -617,6 +630,42 @@ export default function Home() {
             </div>
           </div>
           
+          {updateBanner && (
+            <div className="mx-4 mt-3 px-4 py-3 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface)] flex flex-wrap items-center justify-between gap-3">
+              <div className="text-sm text-[var(--theme-text)]">
+                <strong>Update available</strong>
+                <span className="text-[var(--theme-text-dim)]">
+                  {' '}
+                  v{updateBanner.current} → {updateBanner.tag}
+                </span>
+              </div>
+              <div className="flex gap-2">
+                <a
+                  href={updateBanner.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-primary px-3 py-1.5 text-sm"
+                >
+                  Get update
+                </a>
+                <button
+                  type="button"
+                  className="btn-secondary px-3 py-1.5 text-sm"
+                  onClick={() => {
+                    void fetch(`${apiUrl()}/updates/check`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ dismiss: true }),
+                    })
+                    setUpdateBanner(null)
+                  }}
+                >
+                  Later
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Phase indicator — classic only (stage has RundownBar) */}
           {showPhaseIndicator && !isStage && (
             <PhaseIndicator currentPhase={currentPhase} theme={theme} />

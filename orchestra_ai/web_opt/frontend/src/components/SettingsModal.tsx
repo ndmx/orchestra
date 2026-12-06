@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import {
   X, Key, Upload, Download, Eye, EyeOff, Check, AlertCircle, FileText,
   Server, Trash2, Plus, Users, RotateCcw, Loader2, Wand2, Save,
-  LogIn, LogOut, Copy, ExternalLink, Shield, Sparkles,
+  LogIn, LogOut, Copy, ExternalLink, Shield, Sparkles, RefreshCw,
 } from 'lucide-react'
 import { useApiKeys } from '@/contexts/ApiKeysContext'
 import { useTheme } from '@/contexts/ThemeContext'
@@ -109,6 +109,13 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
   const [providerSaving, setProviderSaving] = useState(false)
   const [providerError, setProviderError] = useState<string | null>(null)
   const [providerSuccess, setProviderSuccess] = useState<string | null>(null)
+
+  const [updatesAutomatic, setUpdatesAutomatic] = useState(false)
+  const [appVersion, setAppVersion] = useState('0.1.1')
+  const [updatesBusy, setUpdatesBusy] = useState(false)
+  const [updatesMessage, setUpdatesMessage] = useState<string | null>(null)
+  const [updatesError, setUpdatesError] = useState<string | null>(null)
+  const [updateReleaseUrl, setUpdateReleaseUrl] = useState<string | null>(null)
 
   // Cast / persona customization
   const [nameDrafts, setNameDrafts] = useState<Record<string, string>>({})
@@ -261,12 +268,70 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
     setCodeCopied(false)
   }, [clearLoginPoll])
 
+  const fetchUpdatesPrefs = useCallback(async () => {
+    try {
+      const res = await fetch(`${apiUrl()}/settings`)
+      if (!res.ok) return
+      const data = await res.json()
+      if (data.app_version) setAppVersion(String(data.app_version))
+      if (data.updates) setUpdatesAutomatic(Boolean(data.updates.automatic))
+    } catch {
+      /* ignore */
+    }
+  }, [])
+
+  const handleCheckUpdates = useCallback(async () => {
+    setUpdatesBusy(true)
+    setUpdatesError(null)
+    setUpdatesMessage(null)
+    setUpdateReleaseUrl(null)
+    try {
+      const res = await fetch(`${apiUrl()}/updates/check`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ automatic: updatesAutomatic }),
+      })
+      const data = await res.json()
+      if (!data.ok) {
+        setUpdatesError(data.error || 'Update check failed')
+        return
+      }
+      if (data.update_available) {
+        setUpdatesMessage(`Update available: ${data.latest_tag} (you have v${data.current_version})`)
+        setUpdateReleaseUrl(data.release_url || null)
+      } else {
+        setUpdatesMessage(`You're up to date (v${data.current_version})`)
+      }
+    } catch (e) {
+      setUpdatesError(e instanceof Error ? e.message : 'Update check failed')
+    } finally {
+      setUpdatesBusy(false)
+    }
+  }, [updatesAutomatic])
+
+  const handleToggleAutomaticUpdates = useCallback(
+    async (next: boolean) => {
+      setUpdatesAutomatic(next)
+      try {
+        await fetch(`${apiUrl()}/settings`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ updates_automatic: next }),
+        })
+      } catch {
+        /* ignore */
+      }
+    },
+    [],
+  )
+
   useEffect(() => {
     if (isOpen) {
       setLocalKeys(apiKeys)
       fetchAgents()
       fetchAuthStatus()
       fetchTuning()
+      fetchUpdatesPrefs()
       setProviderError(null)
       setProviderSuccess(null)
       setPersonaErrors({})
@@ -275,10 +340,13 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
       setPersonaBusy({})
       setAuthError({})
       setAuthBusy({})
+      setUpdatesMessage(null)
+      setUpdatesError(null)
+      setUpdateReleaseUrl(null)
     } else {
       cancelLoginFlow()
     }
-  }, [isOpen, apiKeys, fetchAgents, fetchAuthStatus, fetchTuning, cancelLoginFlow])
+  }, [isOpen, apiKeys, fetchAgents, fetchAuthStatus, fetchTuning, fetchUpdatesPrefs, cancelLoginFlow])
 
   // Countdown for device-code expiry
   useEffect(() => {
@@ -1764,6 +1832,68 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
                     ))}
                   </ul>
                 </div>
+              )}
+            </div>
+
+            {/* Updates */}
+            <div className="theme-card p-4 space-y-3">
+              <div className="flex items-start gap-2">
+                <RefreshCw className="w-4 h-4 text-[var(--theme-accent)] mt-0.5" />
+                <div>
+                  <h3 className="text-sm font-semibold text-[var(--theme-text)]">Updates</h3>
+                  <p className="text-xs text-[var(--theme-text-dim)] mt-1">
+                    Current version <span className="font-mono">v{appVersion}</span>. Checks GitHub
+                    Releases. Automatic mode only notifies — you still confirm install.
+                  </p>
+                </div>
+              </div>
+              <label className="flex items-start gap-2 text-sm text-[var(--theme-text)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={updatesAutomatic}
+                  onChange={(e) => handleToggleAutomaticUpdates(e.target.checked)}
+                />
+                <span>
+                  Check for updates automatically when Orchestra opens
+                  <span className="block text-xs text-[var(--theme-text-dim)] mt-0.5">
+                    Off = manual only. On = soft check at launch; never silent force-install.
+                  </span>
+                </span>
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCheckUpdates}
+                  disabled={updatesBusy}
+                  className="btn-secondary px-3 py-2 text-sm flex items-center gap-2 disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${updatesBusy ? 'animate-spin' : ''}`} />
+                  {updatesBusy ? 'Checking…' : 'Check for updates'}
+                </button>
+                {updateReleaseUrl && (
+                  <a
+                    href={updateReleaseUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-primary px-3 py-2 text-sm inline-flex items-center gap-1.5"
+                  >
+                    Download update
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
+              </div>
+              {updatesMessage && (
+                <p className="text-xs text-green-500 flex items-center gap-1.5">
+                  <Check className="w-3.5 h-3.5 flex-shrink-0" />
+                  {updatesMessage}
+                </p>
+              )}
+              {updatesError && (
+                <p className="text-xs text-red-400 flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                  {updatesError}
+                </p>
               )}
             </div>
 
