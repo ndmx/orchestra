@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-latest
             artifact: Orchestra-macos-arm64
           - os: windows-latest
             artifact: Orchestra-windows-x64
