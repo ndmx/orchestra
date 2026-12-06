@@ -26,6 +26,12 @@ services/conductor/memory/
 # Node
 node_modules/
 .next/
+orchestra_ai/web_opt/frontend/out/
+
+# Packaged UI / binaries
+apps/orchestra-desktop/ui/
+dist/
+*.spec.bak
 
 orchestra_ai/video_avatars/env.js
 video_generator/env.js*.tsbuildinfo

@@ -5,12 +5,21 @@ export function apiUrl(): string {
     const saved = window.localStorage.getItem('orchestra-api-url')
     if (saved && saved.trim()) return saved.trim().replace(/\/$/, '')
   }
-  return (process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000').replace(/\/$/, '')
+  const env = (process.env.NEXT_PUBLIC_API_URL || '').trim().replace(/\/$/, '')
+  if (env) return env
+  if (typeof window !== 'undefined') return window.location.origin
+  return 'http://127.0.0.1:8000'
 }
 
 export function wsUrl(): string {
   const http = apiUrl()
   if (http.startsWith('https://')) return `wss://${http.slice('https://'.length)}`
   if (http.startsWith('http://')) return `ws://${http.slice('http://'.length)}`
-  return (process.env.NEXT_PUBLIC_WS_URL || 'ws://127.0.0.1:8000').replace(/\/$/, '')
+  const env = (process.env.NEXT_PUBLIC_WS_URL || '').trim().replace(/\/$/, '')
+  if (env) return env
+  if (typeof window !== 'undefined') {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+    return `${proto}//${window.location.host}`
+  }
+  return 'ws://127.0.0.1:8000'
 }

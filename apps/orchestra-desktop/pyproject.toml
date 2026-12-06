@@ -1,0 +1,25 @@
+[project]
+name = "orchestra-desktop"
+version = "0.1.0"
+description = "Orchestra local app: start conductor, serve UI, open your browser"
+requires-python = ">=3.10"
+dependencies = [
+    "orchestra-core",
+    "conductor",
+    "fastapi>=0.109.0",
+    "uvicorn[standard]>=0.27.0",
+]
+
+[project.scripts]
+orchestra-app = "orchestra_desktop.launch:main"
+
+[tool.uv.sources]
+orchestra-core = { workspace = true }
+conductor = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/orchestra_desktop"]

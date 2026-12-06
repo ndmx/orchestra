@@ -12,12 +12,18 @@ Phase 2 architecture:
 import os
 from pathlib import Path
 
-# services/conductor/chats by default; override with ORCHESTRA_CHATS_DIR
+# services/conductor by default; ORCHESTRA_DATA_DIR relocates durable state for the app.
 CONDUCTOR_ROOT = Path(__file__).resolve().parents[2]
-CHATS_DIR = Path(os.getenv("ORCHESTRA_CHATS_DIR", CONDUCTOR_ROOT / "chats"))
+DATA_ROOT = Path(os.getenv("ORCHESTRA_DATA_DIR", CONDUCTOR_ROOT)).expanduser().resolve()
+DATA_ROOT.mkdir(parents=True, exist_ok=True)
+CHATS_DIR = Path(os.getenv("ORCHESTRA_CHATS_DIR", DATA_ROOT / "chats"))
 CHATS_DIR.mkdir(parents=True, exist_ok=True)
-AVATARS_DIR = CONDUCTOR_ROOT / "avatars"
+AVATARS_DIR = Path(os.getenv("ORCHESTRA_AVATARS_DIR", DATA_ROOT / "avatars"))
 AVATARS_DIR.mkdir(parents=True, exist_ok=True)
+KEYS_FILE = Path(os.getenv("ORCHESTRA_KEYS_FILE", DATA_ROOT / "keys.json"))
+UI_DIR = Path(os.getenv("ORCHESTRA_UI_DIR", "")).expanduser() if os.getenv("ORCHESTRA_UI_DIR") else None
+if UI_DIR is not None:
+    UI_DIR = UI_DIR.resolve()
 
 from dotenv import find_dotenv, load_dotenv
 load_dotenv(find_dotenv(usecwd=True))
@@ -134,7 +140,9 @@ class ChatSummary(BaseModel):
 
 # --- App state ---
 
-TOKENS_FILE = CONDUCTOR_ROOT / ".oauth_tokens.json"
+TOKENS_FILE = Path(
+    os.getenv("ORCHESTRA_OAUTH_TOKENS_FILE", DATA_ROOT / ".oauth_tokens.json")
+).expanduser()
 
 _pending_logins: dict = {}                       # provider -> PendingLogin
 _login_locks = {"xai": asyncio.Lock(), "openai": asyncio.Lock()}
@@ -188,7 +196,7 @@ def _load_tokens() -> None:
 
 
 tokens = TokenStore(on_change=_persist_tokens)
-MEMORY_DIR = Path(os.getenv("ORCHESTRA_MEMORY_DIR", CONDUCTOR_ROOT / "memory"))
+MEMORY_DIR = Path(os.getenv("ORCHESTRA_MEMORY_DIR", DATA_ROOT / "memory"))
 memory = MemoryStore(memory_dir=MEMORY_DIR)
 sessions = SessionStore(chats_dir=CHATS_DIR, token_store=tokens, memory_store=memory)
 
@@ -198,6 +206,44 @@ KEY_ENV_NAMES = {
     "google": "GOOGLE_API_KEY",
     "xai": "XAI_API_KEY",
 }
+
+
+def _load_persisted_keys() -> None:
+    """Restore BYO keys saved by a previous Orchestra app session."""
+    if not KEYS_FILE.exists():
+        return
+    try:
+        data = json.loads(KEYS_FILE.read_text())
+    except Exception:
+        logger.warning("Keys file unreadable; ignoring")
+        return
+    if not isinstance(data, dict):
+        return
+    loaded = []
+    for field_name, env_name in KEY_ENV_NAMES.items():
+        value = data.get(field_name) or data.get(env_name)
+        if isinstance(value, str) and value.strip():
+            sessions.default_keystore.set(env_name, value.strip())
+            loaded.append(field_name)
+    if loaded:
+        logger.info(f"Loaded persisted API key slots: {loaded}")
+
+
+def _persist_keys() -> None:
+    payload = {}
+    for field_name, env_name in KEY_ENV_NAMES.items():
+        # Only persist explicitly set (non-env) keys from the in-memory store.
+        if env_name in sessions.default_keystore._keys and sessions.default_keystore._keys[env_name]:
+            payload[field_name] = sessions.default_keystore._keys[env_name]
+    KEYS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = KEYS_FILE.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(json.dumps(payload, indent=2))
+    os.replace(tmp, KEYS_FILE)
+
+
+_load_persisted_keys()
 
 
 PROVIDER_LABELS = {
@@ -272,8 +318,19 @@ app.include_router(control.router)
 
 # --- Routes ---
 
+@app.get("/health")
+async def health():
+    return {"status": "ok", "service": "orchestra-api", "motto": MOTTO,
+            "active_sessions": len(sessions),
+            "ui": bool(UI_DIR and UI_DIR.exists())}
+
+
 @app.get("/")
 async def root():
+    """API status when no UI is packaged; otherwise the show UI owns `/`."""
+    if UI_DIR and (UI_DIR / "index.html").exists():
+        from fastapi.responses import FileResponse
+        return FileResponse(UI_DIR / "index.html")
     return {"status": "ok", "service": "orchestra-api", "motto": MOTTO,
             "active_sessions": len(sessions)}
 
@@ -641,6 +698,7 @@ async def update_api_keys(keys: ApiKeysUpdate):
             provided[field_name] = False
 
     logger.info(f"API keys updated for: {[k for k, v in provided.items() if v]}")
+    _persist_keys()
     return {"status": "ok", "message": "API keys applied to new and existing sessions",
             "keys_provided": provided}
 
@@ -649,6 +707,7 @@ async def update_api_keys(keys: ApiKeysUpdate):
 async def clear_api_keys():
     """Forget all UI-supplied keys (env-file keys still apply). For 'Clear All'."""
     sessions.default_keystore.clear()
+    _persist_keys()
     return {"status": "ok", "message": "UI-supplied keys cleared for new sessions"}
 
 
@@ -924,6 +983,26 @@ async def api_keys_status():
         field_name: bool(sessions.default_keystore.get(env_name))
         for field_name, env_name in KEY_ENV_NAMES.items()
     }
+
+
+# Packaged show UI (static Next export) — registered last so API routes win.
+if UI_DIR and UI_DIR.exists() and (UI_DIR / "index.html").exists():
+    next_assets = UI_DIR / "_next"
+    if next_assets.exists():
+        app.mount("/_next", StaticFiles(directory=next_assets), name="next_assets")
+
+    @app.get("/{full_path:path}")
+    async def packaged_ui(full_path: str):
+        from fastapi.responses import FileResponse
+        if full_path:
+            candidate = (UI_DIR / full_path).resolve()
+            try:
+                candidate.relative_to(UI_DIR.resolve())
+            except ValueError:
+                raise HTTPException(status_code=404, detail="Not found")
+            if candidate.is_file():
+                return FileResponse(candidate)
+        return FileResponse(UI_DIR / "index.html")
 
 
 if __name__ == "__main__":

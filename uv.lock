@@ -7,6 +7,7 @@ members = [
     "conductor",
     "orchestra-ai",
     "orchestra-core",
+    "orchestra-desktop",
 ]
 
 [[package]]
@@ -299,7 +300,7 @@ wheels = [
 [[package]]
 name = "conductor"
 version = "0.1.0"
-source = { virtual = "services/conductor" }
+source = { editable = "services/conductor" }
 dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
@@ -739,6 +740,25 @@ requires-dist = [
 dev = [
     { name = "pytest", specifier = ">=8.0.0" },
     { name = "pytest-asyncio", specifier = ">=0.23.0" },
+]
+
+[[package]]
+name = "orchestra-desktop"
+version = "0.1.0"
+source = { editable = "apps/orchestra-desktop" }
+dependencies = [
+    { name = "conductor" },
+    { name = "fastapi" },
+    { name = "orchestra-core" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "conductor", editable = "services/conductor" },
+    { name = "fastapi", specifier = ">=0.109.0" },
+    { name = "orchestra-core", editable = "packages/orchestra-core" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.27.0" },
 ]
 
 [[package]]

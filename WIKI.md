@@ -8,6 +8,18 @@ file changes with it.
 
 ---
 
+## 0. Local product app
+
+Install and run on your computer; the show opens in your default browser:
+
+```sh
+./apps/orchestra-desktop/scripts/build_ui.sh
+uv sync --all-packages
+uv run orchestra launch
+```
+
+Data (keys, chats, memory) lives in the platform Orchestra app-data folder. Tag `orchestra-v*` builds installers via `.github/workflows/orchestra-release.yml`. Bring your own API keys — Orchestra does not host frontier inference.
+
 ## 1. What we're building
 
 Orchestra is a talk show you can sit in. Five hosts hold a real, unscripted

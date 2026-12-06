@@ -7,6 +7,7 @@ import AgentSidebar from '@/components/AgentSidebar'
 import ChatMessage from '@/components/ChatMessage'
 import TypingIndicator from '@/components/TypingIndicator'
 import SettingsModal from '@/components/SettingsModal'
+import OnboardingGate from '@/components/OnboardingGate'
 import type { AgentInfo } from '@/components/SettingsModal'
 import StageView from '@/components/stage/StageView'
 import RoomCall from '@/components/stage/RoomCall'
@@ -825,41 +826,14 @@ export default function Home() {
         onAgentsChanged={fetchAgents}
       />
 
+      <OnboardingGate onOpenSettings={() => setShowSettings(true)} />
+
       {/* Reveal modal — classic view only (stage uses tile flip) */}
       <AnimatePresence>
         {!isStage && showReveal && reveal && reveal.length > 0 && (
           <RevealModal agents={reveal} onDismiss={handleDismissReveal} theme={theme} />
         )}
       </AnimatePresence>
-
-      {/* Warning if no API keys */}
-      {!hasRequiredKeys() && (
-        <motion.div
-          initial={{ opacity: 0, y: 50 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40"
-        >
-          <div className="theme-panel px-6 py-4 shadow-2xl border-2 border-yellow-500/50 max-w-md">
-            <div className="flex items-start gap-3">
-              <Settings className="w-5 h-5 text-yellow-500 flex-shrink-0 mt-0.5" />
-              <div>
-                <p className="text-sm font-medium text-[var(--theme-text)] mb-1">
-                  API Keys Required
-                </p>
-                <p className="text-xs text-[var(--theme-text-dim)] mb-3">
-                  Configure at least one AI provider to start conversations
-                </p>
-                <button
-                  onClick={() => setShowSettings(true)}
-                  className="btn-primary text-xs px-4 py-2"
-                >
-                  Open Settings
-                </button>
-              </div>
-            </div>
-          </div>
-        </motion.div>
-      )}
     </div>
   )
 }

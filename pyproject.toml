@@ -1,3 +1,8 @@
 # Virtual workspace root — members share one lockfile; `uv sync` from here.
 [tool.uv.workspace]
-members = ["packages/orchestra-core", "orchestra_ai", "services/conductor"]
+members = [
+    "packages/orchestra-core",
+    "orchestra_ai",
+    "services/conductor",
+    "apps/orchestra-desktop",
+]
