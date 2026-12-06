@@ -650,6 +650,24 @@ export default function Home() {
                 </a>
                 <button
                   type="button"
+                  className="btn-primary px-3 py-1.5 text-sm"
+                  onClick={async () => {
+                    try {
+                      await fetch(`${apiUrl()}/updates/quit`, { method: 'POST' })
+                    } catch {
+                      /* connection drops when the process exits */
+                    }
+                    try {
+                      window.close()
+                    } catch {
+                      /* ignore */
+                    }
+                  }}
+                >
+                  Quit app to reopen
+                </button>
+                <button
+                  type="button"
                   className="btn-secondary px-3 py-1.5 text-sm"
                   onClick={() => {
                     void fetch(`${apiUrl()}/updates/check`, {

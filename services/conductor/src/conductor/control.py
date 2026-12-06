@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import threading
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -635,6 +637,18 @@ async def updates_check(body: UpdatesCheckBody | None = None):
     result["last_checked"] = prefs.get("last_checked") or ""
     result["dismissed"] = prefs.get("dismissed_tag") == result.get("latest_tag")
     return result
+
+
+@router.post("/updates/quit")
+async def updates_quit():
+    """User-initiated quit so they can reopen the newly installed build."""
+
+    def _exit() -> None:
+        time.sleep(0.5)
+        os._exit(0)
+
+    threading.Thread(target=_exit, daemon=True).start()
+    return {"ok": True, "message": "Quitting Orchestra — open it again to use the new build."}
 
 
 @router.put("/seats/{agent_id}")

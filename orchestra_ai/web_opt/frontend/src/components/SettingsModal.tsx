@@ -1872,15 +1872,36 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
                   {updatesBusy ? 'Checking…' : 'Check for updates'}
                 </button>
                 {updateReleaseUrl && (
-                  <a
-                    href={updateReleaseUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn-primary px-3 py-2 text-sm inline-flex items-center gap-1.5"
-                  >
-                    Download update
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
+                  <>
+                    <a
+                      href={updateReleaseUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-primary px-3 py-2 text-sm inline-flex items-center gap-1.5"
+                    >
+                      Download update
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                    <button
+                      type="button"
+                      className="btn-primary px-3 py-2 text-sm"
+                      onClick={async () => {
+                        setUpdatesMessage('Quitting… open Orchestra again after it closes.')
+                        try {
+                          await fetch(`${apiUrl()}/updates/quit`, { method: 'POST' })
+                        } catch {
+                          /* connection drops when the process exits */
+                        }
+                        try {
+                          window.close()
+                        } catch {
+                          /* ignore */
+                        }
+                      }}
+                    >
+                      Quit app to reopen
+                    </button>
+                  </>
                 )}
               </div>
               {updatesMessage && (
