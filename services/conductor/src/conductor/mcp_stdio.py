@@ -11,9 +11,30 @@ import sys
 
 import httpx
 
+from conductor.workspace import CONTROLS
+
 PROTOCOL = "2024-11-05"
 
 TOOLS = [
+    {
+        "name": "orchestra_workspace_get",
+        "description": "Read the local toolbar order and hidden controls.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "orchestra_workspace_apply",
+        "description": "Apply the toolbar layout requested by the user. Read the current layout first. "
+                       "Preserve unrelated controls and keep recording visible.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "order": {"type": "array", "items": {"type": "string", "enum": list(CONTROLS)}},
+                "hidden": {"type": "array", "items": {"type": "string", "enum": list(CONTROLS)}},
+            },
+            "required": ["order", "hidden"],
+            "additionalProperties": False,
+        },
+    },
     {
         "name": "orchestra_settings_get",
         "description": "Read show format, cast, memory folder, room code, and each seat's model.",
@@ -115,7 +136,11 @@ def _result(payload) -> dict:
 
 def _call(http: httpx.Client, name: str, arguments: dict) -> dict:
     args = arguments or {}
-    if name == "orchestra_settings_get":
+    if name == "orchestra_workspace_get":
+        response = http.get("/workspace")
+    elif name == "orchestra_workspace_apply":
+        response = http.put("/workspace", json=args)
+    elif name == "orchestra_settings_get":
         response = http.get("/settings")
     elif name == "orchestra_settings_set":
         response = http.put("/settings", json={k: v for k, v in args.items() if v is not None})

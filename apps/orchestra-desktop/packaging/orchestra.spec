@@ -1,13 +1,16 @@
 # -*- mode: python ; coding: utf-8 -*-
 # PyInstaller spec for Orchestra desktop (run from repo root after build_ui.sh).
 
-import sys
 from pathlib import Path
 
 ROOT = Path(SPECPATH).resolve().parents[2]
 UI = ROOT / "apps" / "orchestra-desktop" / "ui"
 
-datas = []
+CORE = ROOT / "packages" / "orchestra-core" / "src" / "orchestra_core"
+datas = [
+    (str(CORE / "scenarios"), "orchestra_core/scenarios"),
+    (str(CORE / "agents" / "prompts"), "orchestra_core/agents/prompts"),
+]
 if UI.exists():
     datas.append((str(UI), "ui"))
 

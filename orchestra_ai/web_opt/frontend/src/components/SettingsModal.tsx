@@ -7,10 +7,10 @@ import {
   Server, Trash2, Plus, Users, RotateCcw, Loader2, Wand2, Save,
   LogIn, LogOut, Copy, ExternalLink, Shield, Sparkles, RefreshCw,
 } from 'lucide-react'
-import { useApiKeys } from '@/contexts/ApiKeysContext'
 import { useTheme } from '@/contexts/ThemeContext'
 import { resolveAgentAvatar, isRemoteAvatar } from '@/lib/agentAvatar'
 import { apiUrl } from '@/lib/api'
+import LocalModelSettings from '@/components/LocalModelSettings'
 import ControlPanel from '@/components/ControlPanel'
 
 /** Subscription OAuth providers supported by the backend */
@@ -88,12 +88,23 @@ interface SettingsModalProps {
   onAgentsChanged?: () => void
 }
 
+const keyFields = {
+  OPENAI_API_KEY: 'openai',
+  ANTHROPIC_API_KEY: 'anthropic',
+  GOOGLE_API_KEY: 'google',
+  XAI_API_KEY: 'xai',
+} as const
+
+const emptyKeys = { openai: '', anthropic: '', google: '', xai: '' }
+
 export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: SettingsModalProps) {
-  const { apiKeys, updateApiKeys, clearApiKeys, loadFromEnv } = useApiKeys()
   const { theme } = useTheme()
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  const [localKeys, setLocalKeys] = useState(apiKeys)
+  const [localKeys, setLocalKeys] = useState(emptyKeys)
+  const [storedKeys, setStoredKeys] = useState(false)
+  const [keysBusy, setKeysBusy] = useState(false)
+  const [keyError, setKeyError] = useState<string | null>(null)
   const [showKeys, setShowKeys] = useState<Record<string, boolean>>({})
   const [saveSuccess, setSaveSuccess] = useState(false)
   const [uploadSuccess, setUploadSuccess] = useState(false)
@@ -327,7 +338,17 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
 
   useEffect(() => {
     if (isOpen) {
-      setLocalKeys(apiKeys)
+      setLocalKeys(emptyKeys)
+      setKeyError(null)
+      setSaveSuccess(false)
+      setUploadSuccess(false)
+      fetch(`${apiUrl()}/api-keys/status`)
+        .then(async response => {
+          if (!response.ok) throw new Error('Could not read API key status.')
+          const status = await response.json()
+          setStoredKeys(Object.values(status).some(value => value === true))
+        })
+        .catch(() => setKeyError('Could not read API key status.'))
       fetchAgents()
       fetchAuthStatus()
       fetchTuning()
@@ -346,7 +367,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
     } else {
       cancelLoginFlow()
     }
-  }, [isOpen, apiKeys, fetchAgents, fetchAuthStatus, fetchTuning, fetchUpdatesPrefs, cancelLoginFlow])
+  }, [isOpen, fetchAgents, fetchAuthStatus, fetchTuning, fetchUpdatesPrefs, cancelLoginFlow])
 
   // Countdown for device-code expiry
   useEffect(() => {
@@ -789,54 +810,58 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
     }
   }
 
-  const handleSave = () => {
-    updateApiKeys(localKeys)
-    setSaveSuccess(true)
-    setTimeout(() => {
-      setSaveSuccess(false)
-      onClose()
-    }, 1500)
-  }
-
-  const handleClear = () => {
-    if (confirm('Clear all API keys? This cannot be undone.')) {
-      clearApiKeys()
-      setLocalKeys({
-        openai: '',
-        anthropic: '',
-        google: '',
-        xai: '',
-      })
-    }
-  }
-
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-
+  const writeKeys = async (method: 'POST' | 'DELETE') => {
+    setKeysBusy(true)
+    setKeyError(null)
+    setSaveSuccess(false)
     try {
-      const text = await file.text()
-      loadFromEnv(text)
-      setLocalKeys(prev => {
-        // Reload from context after a brief delay
-        setTimeout(() => {
-          const stored = localStorage.getItem('orchestra_api_keys')
-          if (stored) {
-            setLocalKeys(JSON.parse(stored))
-          }
-        }, 100)
-        return prev
+      const response = await fetch(`${apiUrl()}/api-keys`, {
+        method,
+        ...(method === 'POST' && {
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(localKeys),
+        }),
       })
-      setUploadSuccess(true)
-      setTimeout(() => setUploadSuccess(false), 3000)
+      if (!response.ok) {
+        throw new Error(response.status === 403
+          ? 'Open Orchestra on the host computer to manage API keys.'
+          : 'Could not update API keys. Try again.')
+      }
+      setStoredKeys(method === 'POST')
+      setLocalKeys(emptyKeys)
+      setUploadSuccess(false)
+      setSaveSuccess(method === 'POST')
+      void fetchAgents()
+      onAgentsChanged?.()
     } catch (error) {
-      console.error('Failed to read .env file:', error)
-      alert('Failed to read .env file')
+      setKeyError(error instanceof Error ? error.message : 'Could not update API keys.')
+    } finally {
+      setKeysBusy(false)
     }
+  }
 
-    // Reset input
-    if (fileInputRef.current) {
-      fileInputRef.current.value = ''
+  const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+    setKeyError(null)
+    setUploadSuccess(false)
+    try {
+      const imported: Partial<typeof emptyKeys> = {}
+      for (const line of (await file.text()).split('\n')) {
+        const [name, ...valueParts] = line.split('=')
+        const field = keyFields[name.trim() as keyof typeof keyFields]
+        const value = valueParts.join('=').trim().replace(/^["']|["']$/g, '')
+        if (typeof field === 'string' && value) imported[field] = value
+      }
+      if (Object.keys(imported).length === 0) {
+        throw new Error('The file contains no supported provider keys.')
+      }
+      setLocalKeys(previous => ({ ...previous, ...imported }))
+      setUploadSuccess(true)
+    } catch (error) {
+      setKeyError(error instanceof Error ? error.message : 'Could not read the .env file.')
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = ''
     }
   }
 
@@ -935,7 +960,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
     personas.find((p) => p.id === id)?.name ||
     id.charAt(0).toUpperCase() + id.slice(1)
 
-  const hasAnyKeys = Object.values(localKeys).some(v => v)
+  const hasAnyKeys = Object.values(localKeys).some(value => value.trim())
 
   if (!isOpen) return null
 
@@ -1007,6 +1032,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
             </button>
           </div>
 
+          {keyError && <p role="alert" className="mx-6 mt-4 text-sm text-red-400">{keyError}</p>}
           {/* Success/Upload notifications */}
           <AnimatePresence>
             {saveSuccess && (
@@ -1028,24 +1054,34 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
                 className="mx-6 mt-4 p-3 bg-blue-500/10 border border-blue-500/30 rounded flex items-center gap-2"
               >
                 <Check className="w-4 h-4 text-blue-500" />
-                <span className="text-sm text-blue-500">.env file loaded successfully!</span>
+                <span className="text-sm text-blue-500">.env keys loaded. Save Settings to apply them.</span>
               </motion.div>
             )}
           </AnimatePresence>
 
           {/* Body */}
           <div className="p-6 space-y-6">
+            <nav aria-label="Provider settings sections" className="flex flex-wrap gap-2">
+              <a href="#provider-api-keys" className="btn-secondary px-3 py-2 text-xs">API keys</a>
+              <a href="#local-model-settings" className="btn-secondary px-3 py-2 text-xs">Local model</a>
+              <a href="#provider-sign-in" className="btn-secondary px-3 py-2 text-xs">Subscription sign-in</a>
+              <a href="#provider-agent-backing" className="btn-secondary px-3 py-2 text-xs">Agent backing</a>
+            </nav>
+            <LocalModelSettings agents={personas} onChanged={() => {
+              void fetchAgents()
+              onAgentsChanged?.()
+            }} />
             <ControlPanel />
             {/* Info box */}
-            <div className="theme-card p-4 border-l-4" style={{ borderLeftColor: 'var(--theme-accent)' }}>
+            <div id="provider-api-keys" className="theme-card p-4 border-l-4" style={{ borderLeftColor: 'var(--theme-accent)' }}>
               <div className="flex gap-3">
                 <AlertCircle className="w-5 h-5 text-[var(--theme-accent)] flex-shrink-0 mt-0.5" />
                 <div className="text-sm text-[var(--theme-text-dim)]">
                   <p className="mb-2">
-                    API keys are stored locally in your browser and never sent to our servers.
+                    Orchestra saves API keys on the host computer and uses them to call your model providers.
                   </p>
                   <p>
-                    You need at least one AI provider key. Each agent uses a specific provider.
+                    To start an AI conversation, add an API key or assign a subscription to an agent.
                   </p>
                 </div>
               </div>
@@ -1123,7 +1159,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
             </div>
 
             {/* Subscription Sign-In (device-code OAuth) */}
-            <div className="space-y-4 pt-2 border-t border-[var(--theme-border)]">
+            <div id="provider-sign-in" className="space-y-4 pt-2 border-t border-[var(--theme-border)]">
               <div className="flex items-start gap-2">
                 <Shield className="w-4 h-4 text-[var(--theme-accent)] mt-0.5 flex-shrink-0" />
                 <div>
@@ -1140,7 +1176,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
                   </h3>
                   <p className="text-[11px] text-[var(--theme-text-dim)] mt-1 leading-relaxed">
                     Use a SuperGrok or ChatGPT subscription instead of (or alongside) API keys.
-                    Sign in with a one-time code, then assign a login as persona backing under Cast.
+                    After signing in, choose the login under Backing for each agent you want it to run. You can use the same login for multiple agents.
                   </p>
                 </div>
               </div>
@@ -1316,7 +1352,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
             </div>
 
             {/* Cast — persona names & avatars */}
-            <div className="space-y-4 pt-2 border-t border-[var(--theme-border)]">
+            <div id="provider-agent-backing" className="space-y-4 pt-2 border-t border-[var(--theme-border)]">
               <div className="flex items-start gap-2">
                 <Users className="w-4 h-4 text-[var(--theme-accent)] mt-0.5 flex-shrink-0" />
                 <div>
@@ -1978,8 +2014,10 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
           {/* Footer */}
           <div className="flex items-center justify-between p-6 border-t border-[var(--theme-border)]">
             <button
-              onClick={handleClear}
-              disabled={!hasAnyKeys}
+              onClick={() => {
+                if (confirm('Clear all saved API keys?')) void writeKeys('DELETE')
+              }}
+              disabled={keysBusy || !storedKeys}
               className="btn-secondary px-4 py-2 text-red-500 hover:bg-red-500/10 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               Clear All
@@ -1991,7 +2029,8 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
               <motion.button
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.98 }}
-                onClick={handleSave}
+                onClick={() => void writeKeys('POST')}
+                disabled={keysBusy || !hasAnyKeys}
                 className="btn-primary px-6 py-2 flex items-center gap-2"
               >
                 {saveSuccess ? (
@@ -2002,7 +2041,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
                 ) : (
                   <>
                     <Key className="w-4 h-4" />
-                    <span>Save Settings</span>
+                    <span>{keysBusy ? 'Saving…' : 'Save Settings'}</span>
                   </>
                 )}
               </motion.button>

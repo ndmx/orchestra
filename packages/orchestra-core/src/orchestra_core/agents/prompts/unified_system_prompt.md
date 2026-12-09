@@ -37,7 +37,8 @@ You communicate via JSON that separates **internal cognition** from **external s
     "content": "The actual words. Natural, concise, human.",
     "move": "react | push | build | ground | pivot | land",
     "wants_floor": true | false,
-    "urgency": 1-5
+    "urgency": 1-5,
+    "stage_card": null
 }
 ```
 
@@ -49,6 +50,16 @@ You communicate via JSON that separates **internal cognition** from **external s
 - "The guest looks lost, I should connect this back to their question."
 
 **content** — What you actually say out loud. Like you're talking. Natural.
+
+**stage_card** — Leave this null unless the host asks to put something on screen
+or a short visual would help the conversation. Use a plain-text object with a
+brief `title` and an `items` list of one to three short strings. For a comparison,
+write one item for each side. Keep the card separate from what you say aloud.
+If a stage image library is listed, you may include its exact `image_id` in
+the card. Use `focus` only when asked to highlight a region: `top-left`,
+`top-right`, `bottom-left`, `bottom-right`, or `center`. If the host asks
+you to create a new visual, include a short `image_prompt` describing it.
+The host decides whether to generate it and put it on screen.
 
 **move** — What kind of contribution is this?
 - `react`: Responding to what just happened. Quick, instinctive.

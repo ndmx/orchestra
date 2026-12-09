@@ -24,6 +24,11 @@ from ..config.models import ModelConfig
 from ..oauth import openai as _openai_flow
 from ..oauth import xai as _xai_flow
 
+from ..keystore import KeyStore
+from ..memory import (MemoryStore, RoomMemory, propose_persona_tuning,
+                      summarize_episode)
+from ..orchestration import Orchestrator
+from .manager import ActionManager
 
 def _oauth_model_config(provider: str, token_store) -> ModelConfig:
     flow = {"xai": _xai_flow, "openai": _openai_flow}[provider]
@@ -41,13 +46,27 @@ def _oauth_model_config(provider: str, token_store) -> ModelConfig:
         token_getter=token_store.token_getter(provider),
         extra_headers=extra,
     )
-from ..keystore import KeyStore
-from ..memory import (MemoryStore, RoomMemory, propose_persona_tuning,
-                      summarize_episode)
-from ..orchestration import Orchestrator
-from .manager import ActionManager
 
 logger = logging.getLogger("orchestra.session")
+
+
+def resolve_model(base, custom, subscription, token_store, override=None):
+    """Resolve a persona's provider and model the same way for the UI and show."""
+    if subscription and token_store is not None:
+        base = _oauth_model_config(subscription, token_store)
+    elif custom:
+        base = ModelConfig(
+            provider="openai_compatible",
+            model_name=custom["model_name"],
+            api_key=custom.get("api_key", ""),
+            base_url=custom["base_url"],
+        )
+    override = override or {}
+    return dc_replace(
+        base,
+        model_name=override.get("model_name") or base.model_name,
+        max_tokens=int(override.get("max_tokens") or base.max_tokens),
+    )
 
 
 class Session:
@@ -57,7 +76,8 @@ class Session:
                  persona_overrides: Optional[dict] = None,
                  oauth_overrides: Optional[dict] = None,
                  token_store=None, memory_store: Optional[MemoryStore] = None,
-                 room_id: str = "home", model_overrides: Optional[dict] = None):
+                 room_id: str = "home", model_overrides: Optional[dict] = None,
+                 local_provider_overrides: Optional[dict] = None):
         self.id = session_id
         self.action = action
         self.keystore = keystore
@@ -72,6 +92,7 @@ class Session:
         # agent_id -> {"base_url", "model_name", "api_key"}: run this persona on
         # a user-chosen OpenAI-compatible endpoint instead of the default provider
         self.provider_overrides = dict(provider_overrides or {})
+        self.local_provider_overrides = dict(local_provider_overrides or {})
         # agent_id -> {"display_name": ...}: user-chosen persona names
         self.persona_overrides = dict(persona_overrides or {})
         # agent_id -> "xai"|"openai": run this persona on a subscription OAuth login
@@ -100,28 +121,16 @@ class Session:
                 if agent_id in configs and p.get("display_name"):
                     configs[agent_id] = dc_replace(configs[agent_id],
                                                    name=p["display_name"])
-            for agent_id, o in self.provider_overrides.items():
-                if agent_id in configs:
-                    configs[agent_id] = dc_replace(configs[agent_id], model=ModelConfig(
-                        provider="openai_compatible",
-                        model_name=o["model_name"],
-                        api_key=o.get("api_key", ""),
-                        base_url=o["base_url"],
-                    ))
-            for agent_id, prov in self.oauth_overrides.items():
-                if agent_id in configs and self.token_store is not None:
-                    configs[agent_id] = dc_replace(
-                        configs[agent_id],
-                        model=_oauth_model_config(prov, self.token_store))
-            for agent_id, chosen in self.model_overrides.items():
-                if agent_id not in configs:
-                    continue
-                model = configs[agent_id].model
-                configs[agent_id] = dc_replace(configs[agent_id], model=dc_replace(
-                    model,
-                    model_name=chosen.get("model_name") or model.model_name,
-                    max_tokens=int(chosen.get("max_tokens") or model.max_tokens),
-                ))
+            for agent_id, config in configs.items():
+                local = self.local_provider_overrides.get(agent_id)
+                model = resolve_model(
+                    config.model,
+                    local or self.provider_overrides.get(agent_id),
+                    None if local else self.oauth_overrides.get(agent_id),
+                    self.token_store,
+                    None if local else self.model_overrides.get(agent_id),
+                )
+                configs[agent_id] = dc_replace(config, model=model)
             briefs = {aid: self.memory.brief_for(aid) for aid in configs}
             overlays = {aid: self.memory.persona_overlay_for(aid) for aid in configs}
             self._orchestrator = Orchestrator(
@@ -277,6 +286,7 @@ class SessionStore:
         # propagates to existing sessions (rebuilding idle ones).
         self.default_keystore = default_keystore or KeyStore()
         self.provider_overrides: dict = {}
+        self.local_provider_overrides: dict = {}
         # agent_id -> {"display_name": str | None, "avatar_url": str | None}
         self.persona_overrides: dict = {}
         # agent_id -> "xai" | "openai": persona runs on a subscription OAuth login
@@ -296,7 +306,8 @@ class SessionStore:
                           oauth_overrides=self.oauth_overrides,
                           token_store=self.token_store,
                           memory_store=self.memory_store, room_id=self.room_id,
-                          model_overrides=self.model_overrides)
+                          model_overrides=self.model_overrides,
+                          local_provider_overrides=self.local_provider_overrides)
         self._sessions[session_id] = session
         self._evict_if_needed()
         logger.info(f"Session created: {session_id} scenario={scenario} "
@@ -324,23 +335,38 @@ class SessionStore:
             logger.info(f"Session closed: {session_id} ({len(self._sessions)} active)")
 
     def set_key(self, name: str, value: str) -> None:
-        """Store a key for new sessions and propagate it to existing ones.
+        """Store a provider key for new and existing sessions."""
+        self.set_keys({name: value})
 
-        Sessions that already started talking are rebuilt (memories reset) so the
-        new key actually takes effect — matching the old backend's rotate-and-
-        reinitialize semantics.
-        """
-        self.default_keystore.set(name, value)
+    def set_keys(self, keys: dict[str, str]) -> None:
+        for name, value in keys.items():
+            self.default_keystore.set(name, value)
         for session in self._sessions.values():
-            session.keystore.set(name, value)
-            if session.started:
+            changed = False
+            for name, value in keys.items():
+                if value:
+                    changed |= session.keystore.get(name) != value
+                    session.keystore.set(name, value)
+            if changed and session.started:
+                session.rebuild()
+
+    def clear_keys(self) -> None:
+        names = self.default_keystore.known_names()
+        self.default_keystore.clear()
+        for session in self._sessions.values():
+            before = {name: session.keystore.get(name) for name in names}
+            session.keystore.discard(names)
+            if session.started and any(session.keystore.get(name) != value for name, value in before.items()):
                 session.rebuild()
 
     def set_model_override(self, agent_id: str, model_name: Optional[str] = None,
-                            max_tokens: Optional[int] = None) -> dict:
+                            max_tokens: Optional[int] = None,
+                            reset_model: bool = False) -> dict:
         """Change a built-in seat's model id and reply cap. Applies on the next build."""
         slot = dict(self.model_overrides.get(agent_id) or {})
-        if model_name:
+        if reset_model:
+            slot.pop("model_name", None)
+        elif model_name:
             slot["model_name"] = model_name.strip()
         if max_tokens is not None:
             slot["max_tokens"] = max(64, min(int(max_tokens), 8192))
@@ -350,6 +376,17 @@ class SessionStore:
             if session.started:
                 session.rebuild()
         return slot
+
+    def assign_local_provider(self, agent_ids: list[str], provider: dict | None = None) -> None:
+        previous = self.local_provider_overrides
+        assignments = {agent_id: provider for agent_id in agent_ids}
+        if previous == assignments:
+            return
+        self.local_provider_overrides = assignments
+        for session in self._sessions.values():
+            session.local_provider_overrides = dict(assignments)
+            if session.started:
+                session.rebuild()
 
     def set_provider_override(self, agent_id: str, base_url: str,
                               model_name: str, api_key: str = "") -> None:

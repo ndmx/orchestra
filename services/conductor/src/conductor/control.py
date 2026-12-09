@@ -7,17 +7,16 @@ agent is an extra seat that speaks by posting a turn when the floor is theirs.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import secrets
-import threading
-import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from conductor import updates as update_check
@@ -25,7 +24,10 @@ from conductor import updates as update_check
 BUILTIN_SEATS = ("alex", "pat", "elena", "rico", "leo")
 SCENARIOS = ("podcast_panel", "blind_panel", "chat_1on1")
 
+from conductor.local_admin import require_local_admin
+
 router = APIRouter()
+active_turns: dict[str, asyncio.Task] = {}
 _state: dict = {"sessions": None, "memory": None, "hub": None, "saved": {}}
 
 
@@ -87,6 +89,10 @@ class Room:
     sockets: list = field(default_factory=list)
     call_peers: dict[str, CallPeer] = field(default_factory=dict)
     home: bool = False
+    stage_card: dict | None = None
+    stage_draft: tuple | None = None
+    drafting: bool = False
+    stage_audio: dict[str, bytes] = field(default_factory=dict)
 
     def public(self, include_host_token: bool = False) -> dict:
         body = {
@@ -319,11 +325,25 @@ def _load() -> None:
         _memory().relocate(memory_dir)
 
 
+def restore_subscription_backing() -> None:
+    store = _sessions()
+    saved = _state["saved"].get("oauth_overrides") or {}
+    if store.token_store is not None and isinstance(saved, dict):
+        for agent_id, provider in saved.items():
+            if agent_id in BUILTIN_SEATS and provider in ("openai", "xai") and store.token_store.is_signed_in(provider):
+                store.set_oauth_backing(agent_id, provider)
+
+
+def save_subscription_backing() -> None:
+    _save()
+
+
 def _save() -> None:
     hub = _hub()
     home = hub.rooms.get(hub.home_code or "")
     saved = dict(_state.get("saved") or {})
     saved["model_overrides"] = _sessions().model_overrides
+    saved["oauth_overrides"] = _sessions().oauth_overrides
     saved["memory_dir"] = str(_memory()._dir)
     if home is not None:
         saved.update({
@@ -443,19 +463,28 @@ def _may_speak(room: Room, token: str, seat: Seat) -> None:
 
 def seat_catalog() -> list[dict]:
     from orchestra_core import get_agent_configs
+    from orchestra_core.session.store import resolve_model
 
-    configs = get_agent_configs(_sessions().default_keystore)
+    store = _sessions()
+    configs = get_agent_configs(store.default_keystore)
     rows = []
     for agent_id in BUILTIN_SEATS:
         cfg = configs[agent_id]
-        chosen = _sessions().model_overrides.get(agent_id) or {}
+        local = store.local_provider_overrides.get(agent_id)
+        subscription = None if local else store.oauth_overrides.get(agent_id)
+        default = resolve_model(cfg.model, local or store.provider_overrides.get(agent_id),
+                                subscription, store.token_store)
+        chosen = {} if local else store.model_overrides.get(agent_id) or {}
         rows.append({
             "id": agent_id,
-            "name": (_sessions().persona_overrides.get(agent_id) or {}).get("display_name") or cfg.name,
+            "name": (store.persona_overrides.get(agent_id) or {}).get("display_name") or cfg.name,
             "role": cfg.role,
-            "provider": cfg.model.provider,
-            "model_name": chosen.get("model_name") or cfg.model.model_name,
-            "max_tokens": int(chosen.get("max_tokens") or cfg.model.max_tokens),
+            "provider": "Local GGUF" if local else subscription or default.provider,
+            "managed_local": bool(local),
+            "subscription": subscription,
+            "model_name": chosen.get("model_name") or default.model_name,
+            "default_model": default.model_name,
+            "max_tokens": int(chosen.get("max_tokens") or default.max_tokens),
         })
     return rows
 
@@ -497,6 +526,7 @@ class UpdatesCheckBody(BaseModel):
 
 
 class ModelUpdate(BaseModel):
+    reset_model: bool = False
     model_name: Optional[str] = None
     max_tokens: Optional[int] = None
 
@@ -524,23 +554,20 @@ class FloorBody(BaseModel):
     token: str
 
 
-def _apply_show(room: Room, scenario: Optional[str], cast: Optional[list[str]]) -> None:
-    if scenario is not None:
-        if scenario not in SCENARIOS:
-            raise HTTPException(status_code=422, detail=f"scenario must be one of {', '.join(SCENARIOS)}")
-        room.scenario = scenario
+def require_idle(session_id: str | None = None) -> None:
+    tasks = active_turns.values() if session_id is None else (active_turns.get(session_id),)
+    if any(task is not None and not task.done() for task in tasks):
+        raise HTTPException(status_code=409, detail="Wait for the current panel reply to finish or interrupt it first.")
+
+
+def _show_preferences(room: Room, scenario: str | None, cast: list[str] | None) -> tuple[str, list[str]]:
+    if scenario is not None and scenario not in SCENARIOS:
+        raise HTTPException(status_code=422, detail=f"scenario must be one of {', '.join(SCENARIOS)}")
     if cast is not None:
-        unknown = [c for c in cast if c not in BUILTIN_SEATS]
+        unknown = [member for member in cast if member not in BUILTIN_SEATS]
         if unknown:
             raise HTTPException(status_code=422, detail=f"Unknown cast member: {unknown[0]}")
-        room.cast = list(dict.fromkeys(cast))
-    session = _sessions().get(room.session_id)
-    if session is None:
-        return
-    session.scenario = room.scenario
-    session.cast_filter = room.cast or None
-    if session.started:
-        session.rebuild()
+    return scenario or room.scenario, room.cast if cast is None else list(dict.fromkeys(cast))
 
 
 def _updates_prefs() -> dict:
@@ -577,16 +604,14 @@ async def get_settings():
 @router.put("/settings")
 async def put_settings(body: SettingsUpdate):
     room = ensure_room()
-    if body.memory_dir is not None and body.memory_dir.strip():
-        folder = _memory().relocate(body.memory_dir.strip())
-        _memory().write_note(_memory().load(_sessions().room_id))
-        for live in _sessions()._sessions.values():
-            live.memory = _memory().load(live.room_id)
-            if live.started:
-                live.rebuild()
-        _state["saved"]["memory_dir"] = str(folder)
-    if body.public_url is not None and body.public_url.strip():
-        _state.setdefault("saved", {})["public_url"] = body.public_url.strip().rstrip("/")
+    scenario, cast = _show_preferences(room, body.scenario, body.cast)
+    show_changed = (scenario, cast) != (room.scenario, room.cast)
+    memory_dir = Path(body.memory_dir.strip()).expanduser() if body.memory_dir and body.memory_dir.strip() else None
+    memory_changed = memory_dir is not None and memory_dir.resolve() != _memory()._dir.resolve()
+    if memory_changed:
+        require_idle()
+    elif show_changed:
+        require_idle(room.session_id)
     if body.ice_servers is not None:
         text = body.ice_servers.strip()
         if len(text) > 1000:
@@ -596,11 +621,29 @@ async def put_settings(body: SettingsUpdate):
                 status_code=422,
                 detail="Use lines like stun:host:3478 or turn:host:3478 user password",
             )
+    if memory_changed:
+        folder = _memory().relocate(memory_dir)
+        _memory().write_note(_memory().load(_sessions().room_id))
+        for live in _sessions()._sessions.values():
+            live.memory = _memory().load(live.room_id)
+            if live.started:
+                live.rebuild()
+        _state["saved"]["memory_dir"] = str(folder)
+    if body.public_url is not None and body.public_url.strip():
+        _state.setdefault("saved", {})["public_url"] = body.public_url.strip().rstrip("/")
+    if body.ice_servers is not None:
         _state.setdefault("saved", {})["ice_servers"] = text
     if body.updates_automatic is not None:
         prefs = _updates_prefs()
         prefs["automatic"] = bool(body.updates_automatic)
-    _apply_show(room, body.scenario, body.cast)
+    if show_changed:
+        room.scenario, room.cast = scenario, cast
+        session = _sessions().get(room.session_id)
+        if session is not None:
+            session.scenario = scenario
+            session.cast_filter = cast or None
+            if session.started and not memory_changed:
+                session.rebuild()
     _save()
     return await get_settings()
 
@@ -639,15 +682,14 @@ async def updates_check(body: UpdatesCheckBody | None = None):
     return result
 
 
-@router.post("/updates/quit")
-async def updates_quit():
+@router.post("/updates/quit", dependencies=[Depends(require_local_admin)])
+async def updates_quit(request: Request):
     """User-initiated quit so they can reopen the newly installed build."""
 
-    def _exit() -> None:
-        time.sleep(0.5)
-        os._exit(0)
-
-    threading.Thread(target=_exit, daemon=True).start()
+    quit_desktop = getattr(request.app.state, "quit_desktop", None)
+    if quit_desktop is None:
+        raise HTTPException(status_code=409, detail="Quit is only available in the desktop app.")
+    quit_desktop()
     return {"ok": True, "message": "Quitting Orchestra — open it again to use the new build."}
 
 
@@ -662,6 +704,7 @@ async def put_seat(agent_id: str, body: ModelUpdate):
         agent_id,
         model_name=body.model_name.strip() if body.model_name else None,
         max_tokens=body.max_tokens,
+        reset_model=body.reset_model,
     )
     _save()
     return {"status": "ok", "agent_id": agent_id, **slot}
@@ -818,6 +861,7 @@ async def post_turn(code: str, body: TurnBody):
         raise HTTPException(status_code=422, detail="A turn needs words")
     if len(content) > 8000:
         raise HTTPException(status_code=422, detail="Turn is too long")
+    require_idle(room.session_id)
     session = _sessions().get(room.session_id)
     if session is None:
         raise HTTPException(status_code=409, detail="Room has no live session")

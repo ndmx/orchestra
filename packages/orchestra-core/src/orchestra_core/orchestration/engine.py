@@ -86,6 +86,33 @@ class ScenarioEngine:
                 ))
         return responses
 
+    def single_speaker(self) -> str:
+        target = self.scenario.moderator
+        return target if target in self.agents else next(iter(self.agents))
+
+    async def run_single_stream(self, user_input: str, speaker: str = "guest",
+                                prepared: str | None = None) -> AsyncIterator[dict]:
+        who = (speaker or "guest").strip() or "guest"
+        self._log_message(who, user_input)
+        self.state.voices_heard = [who]
+        self.state.current_topic = user_input[:100]
+        target = self.single_speaker()
+        for name, agent in self.agents.items():
+            if name != target or prepared:
+                agent.add_to_memory("user", user_input, who)
+        if prepared:
+            agent = self.agents[target]
+            agent.add_to_memory("assistant", prepared)
+            origin = {"agent_name": agent.name, "agent_role": agent.role}
+            yield {"type": "thinking", "data": "", **origin}
+            yield {"type": "content_chunk", "data": prepared, **origin}
+            yield {"type": "done", "full_content": prepared, **origin}
+            self._finish_turn(target, prepared)
+        else:
+            async for event in self._speak_stream(target, user_input, who):
+                yield event
+        yield {"type": "all_done"}
+
     async def run_stream(self, user_input: str, speaker: str = "guest") -> AsyncIterator[dict]:
         logger.info(f"[{self.scenario.name}] processing: {user_input[:50]}...")
         who = (speaker or "guest").strip() or "guest"

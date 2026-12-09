@@ -245,6 +245,7 @@ class Agent:
                 "agent_name": self.name,
                 "agent_role": self.role,
                 "full_content": content,
+                "stage_card": response_data.get("stage_card"),
                 "thinking": response_data.get("thinking", ""),
                 "signal": response_data.get("signal", "none"),
                 "urgency": response_data.get("urgency", 1),

@@ -8,7 +8,7 @@ OUT_DIR="$ROOT/apps/orchestra-desktop/ui"
 
 cd "$FRONTEND"
 if [[ ! -d node_modules ]]; then
-  npm install
+  npm ci
 fi
 
 # Empty API URL → frontend uses same-origin (conductor serves the UI).

@@ -30,7 +30,8 @@ def resolve_ui_dir(explicit: Path | None = None) -> Path | None:
             return path
     candidates: list[Path] = []
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
-        candidates.append(Path(sys._MEIPASS) / "ui")
+        bundled = Path(sys._MEIPASS) / "ui"
+        return bundled if (bundled / "index.html").is_file() else None
     here = Path(__file__).resolve()
     candidates.extend([
         here.parents[4] / "apps" / "orchestra-desktop" / "ui",
@@ -93,4 +94,10 @@ def run(host: str = "127.0.0.1", port: int = 8000, open_browser_tab: bool = True
     if open_browser_tab:
         open_browser(url)
     import uvicorn
-    uvicorn.run("conductor.main:app", host=host, port=port, log_level="info")
+    from conductor.main import app
+
+    config = uvicorn.Config(app, host=host, port=port, log_level="info",
+                            timeout_graceful_shutdown=10)
+    server = uvicorn.Server(config)
+    app.state.quit_desktop = lambda: setattr(server, "should_exit", True)
+    server.run()

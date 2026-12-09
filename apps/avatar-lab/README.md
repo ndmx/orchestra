@@ -63,4 +63,4 @@ The renderer's pixel ratio is capped at 2 physical pixels per CSS pixel; Talking
 
 The player now starts a silent smiling listening loop, transitions to a selected fixed spoken reaction, and returns to listening. Stop reaction interrupts playback. Clear conversation cancels the current browser request and resets history. Reduced-motion users see the source portrait at rest. A raw eight-second listening comparison is expandable below the conversation. This is prerecorded motion, not live listening or speech synchronization to the generated answer.
 
-See `../portrait-lab/LISTENING_TRANSITIONS.md` for source takes, limitations, estimated generation cost and verification. Focused playback tests: `node --test tests/veo-presence.test.mjs`. Full-suite known failure: the older `performance.test.mjs` imports an absent `UtteranceGate` export.
+See `../portrait-lab/LISTENING_TRANSITIONS.md` for source takes, limitations, estimated generation cost and verification. Focused playback tests: `node --test tests/veo-presence.test.mjs`.

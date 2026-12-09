@@ -6,16 +6,21 @@ import { Send, RotateCcw, Sparkles, MessageCircle, Plus, Clock, Radio, Zap, Term
 import AgentSidebar from '@/components/AgentSidebar'
 import ChatMessage from '@/components/ChatMessage'
 import TypingIndicator from '@/components/TypingIndicator'
+import ModelPicker from '@/components/ModelPicker'
 import SettingsModal from '@/components/SettingsModal'
-import OnboardingGate from '@/components/OnboardingGate'
 import type { AgentInfo } from '@/components/SettingsModal'
+import type { StageCard } from '@/components/stage/StageView'
+import { useLiveMic } from '@/hooks/useLiveMic'
+import { useAgentVoices } from '@/hooks/useAgentVoices'
+import WorkspaceEditor, { useWorkspace } from '@/components/WorkspaceEditor'
 import StageView from '@/components/stage/StageView'
+import StageMedia from '@/components/stage/StageMedia'
+import StageRecorder from '@/components/stage/StageRecorder'
 import RoomCall from '@/components/stage/RoomCall'
 import { useWebSocket } from '@/hooks/useWebSocket'
 import { isCallEvent, useRoomCall } from '@/hooks/useRoomCall'
 import type { CastAgent } from '@/hooks/useWebSocket'
 import { useTheme } from '@/contexts/ThemeContext'
-import { useApiKeys } from '@/contexts/ApiKeysContext'
 import { apiUrl } from '@/lib/api'
 
 type ViewMode = 'stage' | 'classic'
@@ -59,9 +64,20 @@ const AGENTS = [
 ]
 
 export default function Home() {
+  const workspace = useWorkspace()
   const { theme, setTheme, themes } = useTheme()
-  const { apiKeys, hasRequiredKeys } = useApiKeys()
   const [messages, setMessages] = useState<Message[]>([])
+  const [stageCard, setStageCard] = useState<StageCard | null>(null)
+  const [stageCardError, setStageCardError] = useState('')
+  const voices = useAgentVoices()
+  const enqueueVoice = voices.enqueue
+  const interruptVoice = voices.interrupt
+  const muteInterruptedReply = useRef(false)
+  const [pendingVoiceTurn, setPendingVoiceTurn] = useState('')
+  const [replyMode, setReplyMode] = useState<'single' | 'panel'>('panel')
+  const [draftAhead, setDraftAhead] = useState(false)
+  const [draftReady, setDraftReady] = useState(false)
+  const requestedDraft = useRef(false)
   const [input, setInput] = useState('')
   const [activeAgent, setActiveAgent] = useState<string | null>(null)
   const [chats, setChats] = useState<ChatSummary[]>([])
@@ -81,6 +97,8 @@ export default function Home() {
    * Changing this clears messages and reconnects.
    */
   const [selectedSpeakers, setSelectedSpeakers] = useState<string[]>([])
+  const [castSaving, setCastSaving] = useState(false)
+  const [castError, setCastError] = useState('')
   /**
    * Speakers retired mid-session via agent_removed — unchecked in picker without
    * reconnecting the WS (show continues with remaining cast).
@@ -146,31 +164,6 @@ export default function Home() {
       .catch(() => {})
   }, [fetchAgents])
 
-  // Sync API keys with backend when they change
-  useEffect(() => {
-    const syncApiKeys = async () => {
-      if (!hasRequiredKeys()) return
-
-      try {
-        const response = await fetch(`${apiUrl()}/api-keys`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(apiKeys),
-        })
-
-        if (response.ok) {
-          console.log('API keys synced with backend')
-          // Keys may unlock previously unavailable personas
-          fetchAgents()
-        }
-      } catch (error) {
-        console.error('Failed to sync API keys:', error)
-      }
-    }
-
-    syncApiKeys()
-  }, [apiKeys, hasRequiredKeys, fetchAgents])
-  
   const fetchChats = async () => {
     try {
       const res = await fetch(`${apiUrl()}/chats`)
@@ -198,7 +191,14 @@ export default function Home() {
       callIngestRef.current(data)
       return
     }
-    if (data.type === 'agent_start') {
+    if (data.type === 'agent_audio') {
+      if (typeof data.url === 'string' && data.url.startsWith('/stage/audio/')) enqueueVoice('', '', data.url)
+    } else if (data.type === 'stage_card') {
+      setStageCard({ title: data.title, items: data.items, speaker: data.speaker, image: data.image, focus: data.focus, image_prompt: data.image_prompt })
+      setStageCardError('')
+    } else if (data.type === 'stage_card_cleared') {
+      setStageCard(null)
+    } else if (data.type === 'agent_start') {
       setActiveAgent(data.agent_id)
       setMessages(prev => [...prev, {
         id: `${Date.now()}-${data.agent_id}`, type: 'agent', agentId: data.agent_id, agentName: data.agent_name,
@@ -211,9 +211,11 @@ export default function Home() {
     } else if (data.type === 'agent_metadata') {
       setMessages(prev => prev.map(msg => msg.agentId === data.agent_id && msg.isStreaming ? { ...msg, signal: data.signal || 'none' } : msg))
     } else if (data.type === 'agent_done') {
+      if (!muteInterruptedReply.current && typeof data.full_content === 'string') enqueueVoice(data.agent_id || '', data.full_content)
       setMessages(prev => prev.map(msg => msg.agentId === data.agent_id && msg.isStreaming ? { ...msg, isStreaming: false, content: data.full_content || msg.content } : msg))
       setTimeout(() => setActiveAgent(null), 200)
     } else if (data.type === 'agent_response') {
+      if (!muteInterruptedReply.current && typeof data.content === 'string') enqueueVoice(data.agent_id || '', data.content)
       setActiveAgent(data.agent_id)
       setMessages(prev => [...prev, {
         id: `${Date.now()}-${data.agent_id}`, type: 'agent', agentId: data.agent_id, agentName: data.agent_name,
@@ -262,6 +264,12 @@ export default function Home() {
       setModelsRevealed(true)
       // Classic view shows the reveal modal; stage uses staggered tile flips
       setShowReveal(true)
+    } else if (data.type === 'turn_interrupted') {
+      interruptVoice()
+      setActiveAgent(null)
+      setLastChunkAgentId(null)
+      setMessages(previous => previous.filter(message => !message.isStreaming || message.content)
+        .map(message => message.isStreaming ? { ...message, isStreaming: false } : message))
     } else if (data.type === 'done') {
       setActiveAgent(null)
       setLastChunkAgentId(null)
@@ -288,7 +296,18 @@ export default function Home() {
         id: `system-${data.type}-${Date.now()}`, type: 'system', content, timestamp: new Date().toISOString(),
       }])
     }
-  }, [])
+  }, [enqueueVoice, interruptVoice])
+
+  const clearStageCard = async () => {
+    try {
+      const response = await fetch(`${apiUrl()}/stage/card`, { method: 'DELETE' })
+      if (!response.ok) throw new Error()
+      setStageCard(null)
+      setStageCardError('')
+    } catch {
+      setStageCardError('Could not clear the shared stage card from this browser.')
+    }
+  }
 
   // WS cast filter: only when user has customized selection (omit = full available cast)
   const wsCast = selectedSpeakers.length > 0 ? selectedSpeakers : undefined
@@ -303,6 +322,7 @@ export default function Home() {
     reveal,
     clearReveal,
     currentPhase,
+    sessionId,
   } = useWebSocket({
     onMessage: handleWebSocketMessage,
     scenario: scenarioMode,
@@ -323,53 +343,52 @@ export default function Home() {
   /** Current picker selection (default: all available), minus mid-session drops */
   const effectiveSelection = useMemo(() => {
     const base = selectedSpeakers.length > 0 ? selectedSpeakers : availableSpeakerIds
-    return base.filter((id) => !sessionDropped.has(id))
+    return base.filter((id) => availableSpeakerIds.includes(id) && !sessionDropped.has(id))
   }, [selectedSpeakers, availableSpeakerIds, sessionDropped])
 
+  const saveShowPreferences = async (change: { scenario: ScenarioMode } | { cast: string[] }) => {
+    setCastSaving(true)
+    setCastError('')
+    try {
+      const response = await fetch(`${apiUrl()}/settings`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(change),
+      })
+      if (!response.ok) {
+        const error = await response.json().catch(() => null)
+        throw new Error(typeof error?.detail === 'string' ? error.detail : 'Could not update show settings.')
+      }
+      if ('scenario' in change) setScenarioMode(change.scenario)
+      if ('cast' in change) setSelectedSpeakers(change.cast)
+      setSessionDropped(new Set())
+      setMessages([])
+      setCurrentChatId(null)
+      setActiveAgent(null)
+      setShowReveal(false)
+      setModelsRevealed(false)
+      setLastChunkAgentId(null)
+      setStageRemoved(null)
+    } catch (error) {
+      setCastError(error instanceof Error ? error.message : 'Could not update show settings.')
+    } finally {
+      setCastSaving(false)
+    }
+  }
+
   const handleModeChange = (mode: ScenarioMode) => {
-    if (mode === scenarioMode) return
-    void fetch(`${apiUrl()}/settings`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ scenario: mode }),
-    }).finally(() => {
-    setMessages([])
-    setCurrentChatId(null)
-    setActiveAgent(null)
-    setShowReveal(false)
-    setModelsRevealed(false)
-    setSessionDropped(new Set())
-    setLastChunkAgentId(null)
-    setStageRemoved(null)
-    setScenarioMode(mode)
-    })
+    if (mode !== scenarioMode) void saveShowPreferences({ scenario: mode })
   }
 
   const handleSpeakerToggle = (agentId: string) => {
-    const info = agentInfos.find((a) => a.id === agentId)
-    if (info && !info.available) return
+    const selected = effectiveSelection.includes(agentId)
+    if (selected && effectiveSelection.length <= 1) return
+    void saveShowPreferences({ cast: selected ? effectiveSelection.filter(id => id !== agentId) : [...effectiveSelection, agentId] })
+  }
 
-    const current = effectiveSelection
-    const isSelected = current.includes(agentId)
-    if (isSelected && current.length <= 1) return // at least one must stay selected
-
-    const next = isSelected
-      ? current.filter((id) => id !== agentId)
-      : [...current, agentId]
-
-    setSessionDropped(new Set())
-    setMessages([])
-    setCurrentChatId(null)
-    setActiveAgent(null)
-    setShowReveal(false)
-    setModelsRevealed(false)
-    setLastChunkAgentId(null)
-    setStageRemoved(null)
-    void fetch(`${apiUrl()}/settings`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cast: next }),
-    }).finally(() => setSelectedSpeakers(next))
+  const handleSpeakerCount = (count: number) => {
+    const ordered = Array.from(new Set([...effectiveSelection, ...availableSpeakerIds]))
+    void saveShowPreferences({ cast: ordered.slice(0, count) })
   }
 
   const handleDismissReveal = () => {
@@ -377,16 +396,66 @@ export default function Home() {
     clearReveal()
   }
 
+  const hasReadySpeaker = scenarioMode === 'chat_1on1'
+    ? availableSpeakerIds.includes('elena')
+    : availableSpeakerIds.length > 0
+
+  const submitTurn = useCallback((content: string) => {
+    if (!content.trim() || isProcessing || !isConnected) return false
+    if (agentInfos.length > 0 && !hasReadySpeaker) {
+      setShowSettings(true)
+      return false
+    }
+    muteInterruptedReply.current = false
+    setMessages(prev => [...prev, { id: `user-${Date.now()}`, type: 'user', content, timestamp: new Date().toISOString() }])
+    sendMessage(content, replyMode)
+    return true
+  }, [agentInfos.length, hasReadySpeaker, isConnected, isProcessing, sendMessage, replyMode])
+
+  const liveMic = useLiveMic({
+    localStream: call.localStream,
+    onSpeechStart: () => {
+      muteInterruptedReply.current = true
+      requestedDraft.current = false
+      setDraftReady(false)
+      voices.interrupt()
+      sendRaw({ type: 'interrupt' })
+    },
+    onTurn: text => setPendingVoiceTurn(previous => previous ? `${previous} ${text}` : text),
+  })
+
+  useEffect(() => {
+    if (!draftAhead || replyMode !== 'single' || isProcessing || liveMic.phase !== 'speaking' ||
+      requestedDraft.current || liveMic.caption.trim().length < 35) return
+    const timer = window.setTimeout(() => {
+      requestedDraft.current = true
+      void fetch(`${apiUrl()}/voice-draft`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ partial: liveMic.caption.trim().slice(0, 1500) }),
+      }).then(response => response.ok ? response.json() : null)
+        .then(result => { if (result?.prepared) setDraftReady(true) })
+        .catch(() => {})
+    }, 550)
+    return () => window.clearTimeout(timer)
+  }, [draftAhead, replyMode, isProcessing, liveMic.phase, liveMic.caption])
+
+  useEffect(() => {
+    if (!pendingVoiceTurn || isProcessing || !isConnected || liveMic.phase === 'speaking' || liveMic.phase === 'transcribing') return
+    if (!submitTurn(pendingVoiceTurn)) setInput(pendingVoiceTurn)
+    setPendingVoiceTurn('')
+  }, [pendingVoiceTurn, isProcessing, isConnected, liveMic.phase, submitTurn])
+
   const handleSend = () => {
-    if (!input.trim() || isProcessing) return
-    setMessages(prev => [...prev, { id: `user-${Date.now()}`, type: 'user', content: input, timestamp: new Date().toISOString() }])
-    sendMessage(input)
-    setInput('')
+    if (submitTurn(input)) setInput('')
   }
 
   const handleReset = async () => {
     try {
-      await fetch(`${apiUrl()}/reset`, { method: 'POST' })
+      const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ''
+      const response = await fetch(`${apiUrl()}/reset${query}`, { method: 'POST' })
+      if (!response.ok) throw new Error('Could not start a new conversation.')
+      setCastError('')
       setMessages([])
       setCurrentChatId(null)
       setShowReveal(false)
@@ -394,7 +463,9 @@ export default function Home() {
       setLastChunkAgentId(null)
       setStageRemoved(null)
       await fetchChats()
-    } catch (error) { console.error('Reset failed:', error) }
+    } catch (error) {
+      setCastError(error instanceof Error ? error.message : 'Could not start a new conversation.')
+    }
   }
 
   const handleRemovedAnimationDone = useCallback((agentId: string) => {
@@ -542,67 +613,136 @@ export default function Home() {
             </div>
             
             <div className="flex items-center gap-2 sm:gap-3 flex-wrap justify-end">
-              {/* View toggle: Stage (default) | Classic */}
-              <div className="stage-view-toggle" role="group" aria-label="View mode">
-                <button
-                  type="button"
-                  data-active={isStage}
-                  onClick={() => setViewMode('stage')}
-                  title="Watch the show"
-                  className="flex items-center gap-1.5"
-                >
-                  <Radio className="w-3.5 h-3.5" />
-                  Show
-                </button>
-                <button
-                  type="button"
-                  data-active={!isStage}
-                  onClick={() => setViewMode('classic')}
-                  title="Read the transcript"
-                  className="flex items-center gap-1.5"
-                >
-                  <ScrollText className="w-3.5 h-3.5" />
-                  Transcript
-                </button>
-              </div>
-              {/* Look switcher — relocated from the old floating carousel */}
-              <div className="stage-view-toggle" role="group" aria-label="Look">
-                {themes.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    data-active={theme === t.id}
-                    onClick={() => setTheme(t.id)}
-                    title={t.description}
-                    className="flex items-center gap-1.5"
-                  >
-                    <span aria-hidden>{t.icon}</span>
-                    {t.name}
-                  </button>
-                ))}
-              </div>
-              <ModeSelector
-                mode={scenarioMode}
-                onChange={handleModeChange}
-                disabled={isProcessing}
-                theme={theme}
-              />
-              {scenarioMode !== 'chat_1on1' && (
-                <SpeakerPicker
-                  agents={agentInfos.length > 0 ? agentInfos : AGENTS.map((a) => ({
-                    id: a.id,
-                    name: a.name,
-                    role: a.role,
-                    color: a.color,
-                    available: true,
-                    custom_provider: false,
-                  }))}
-                  selectedIds={effectiveSelection}
-                  onToggle={handleSpeakerToggle}
-                  disabled={isProcessing}
-                  theme={theme}
-                />
+              {workspace.layout.order.map(control => (
+                <div key={control} className={
+                  workspace.layout.hidden.includes(control) &&
+                  !(control === 'mic' && liveMic.phase !== 'off') &&
+                  !(control === 'voices' && voices.enabled) ? 'hidden' : 'contents'
+                }>
+                  {{
+                    view: (
+                      <div className="stage-view-toggle" role="group" aria-label="View mode">
+                        <button
+                          type="button"
+                          data-active={isStage}
+                          onClick={() => setViewMode('stage')}
+                          title="Watch the show"
+                          className="flex items-center gap-1.5"
+                        >
+                          <Radio className="w-3.5 h-3.5" />
+                          Show
+                        </button>
+                        <button
+                          type="button"
+                          data-active={!isStage}
+                          onClick={() => setViewMode('classic')}
+                          title="Read the transcript"
+                          className="flex items-center gap-1.5"
+                        >
+                          <ScrollText className="w-3.5 h-3.5" />
+                          Transcript
+                        </button>
+                      </div>
+                    ),
+                    look: (
+                      <div className="stage-view-toggle" role="group" aria-label="Look">
+                        {themes.map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            data-active={theme === t.id}
+                            onClick={() => setTheme(t.id)}
+                            title={t.description}
+                            className="flex items-center gap-1.5"
+                          >
+                            <span aria-hidden>{t.icon}</span>
+                            {t.name}
+                          </button>
+                        ))}
+                      </div>
+                    ),
+                    scenario: (
+                      <ModeSelector
+                        mode={scenarioMode}
+                        onChange={handleModeChange}
+                        disabled={isProcessing || castSaving}
+                        theme={theme}
+                      />
+                    ),
+                    cast: (
+                      <SpeakerPicker
+                        agents={agentInfos}
+                        selectedIds={effectiveSelection}
+                        onToggle={handleSpeakerToggle}
+                        onCount={handleSpeakerCount}
+                        onModelsChanged={fetchAgents}
+                        onOpenSettings={() => setShowSettings(true)}
+                        disabled={isProcessing}
+                        saving={castSaving}
+                        singleSpeaker={scenarioMode === 'chat_1on1'}
+                        theme={theme}
+                      />
+                    ),
+                    replies: (
+                      <>
+                        <label className="flex items-center gap-1 text-xs">
+                          Reply
+                          <select className="theme-input px-2 py-1 text-xs" value={replyMode} onChange={event => setReplyMode(event.target.value === 'single' ? 'single' : 'panel')}>
+                            <option value="panel">Full panel</option>
+                            <option value="single">One agent</option>
+                          </select>
+                        </label>
+                        {replyMode === 'single' && (
+                          <label className="flex items-center gap-1 text-xs" title="Starts one extra model request on a partial voice turn">
+                            <input type="checkbox" checked={draftAhead} onChange={event => setDraftAhead(event.target.checked)} />
+                            Draft ahead
+                          </label>
+                        )}
+                      </>
+                    ),
+                    images: <StageMedia onShow={setStageCard} suggestion={stageCard?.image_prompt} />,
+                    record: <StageRecorder localStream={call.localStream} />,
+                    voices: (
+                      <>
+                        <button
+                          type="button"
+                          className="btn-secondary px-3 py-1.5 text-xs"
+                          aria-pressed={voices.enabled}
+                          onClick={voices.toggle}
+                          title="AI-generated voices. Uses your OpenAI API key."
+                        >
+                          Agent voices {voices.enabled ? 'on' : 'off'}
+                        </button>
+                        {voices.enabled && <span role="status" className="text-xs">AI voices{voices.speaking ? ' · speaking' : ''}</span>}
+                      </>
+                    ),
+                    mic: (
+                      <button
+                        type="button"
+                        className="btn-secondary px-3 py-1.5 text-xs"
+                        aria-pressed={liveMic.phase !== 'off'}
+                        onClick={() => {
+                          if (liveMic.phase !== 'off') {
+                            setPendingVoiceTurn('')
+                          }
+                          void liveMic.toggle()
+                        }}
+                        title="Stream your microphone to OpenAI for transcription"
+                      >
+                        Live Mic {liveMic.phase === 'off' ? 'off' : 'on'}
+                      </button>
+                    ),
+                  }[control]}
+                </div>
+              ))}
+              {isProcessing && (
+                <button type="button" className="btn-secondary px-3 py-1.5 text-xs" onClick={() => {
+                  muteInterruptedReply.current = true
+                  voices.interrupt()
+                  sendRaw({ type: 'interrupt' })
+                }}>Interrupt</button>
               )}
+              {workspace.available && <WorkspaceEditor layout={workspace.layout} onApply={workspace.setLayout} />}
               <ConnectionStatus isConnected={isConnected} theme={theme} />
               {messages.length > 0 && (
                 <button
@@ -619,12 +759,12 @@ export default function Home() {
               )}
               <button
                 onClick={() => setShowSettings(true)}
-                className={`btn-secondary p-2.5 ${!hasRequiredKeys() ? 'ring-2 ring-yellow-500 animate-pulse' : ''}`}
+                className="btn-secondary p-2.5"
                 title="API Settings"
               >
                 <Settings className="w-4 h-4 text-[var(--theme-text-dim)]" />
               </button>
-              <button onClick={handleReset} className="btn-secondary p-2.5" title="New conversation">
+              <button onClick={handleReset} disabled={isProcessing} className="btn-secondary p-2.5" title="New conversation">
                 <RotateCcw className="w-4 h-4 text-[var(--theme-text-dim)]" />
               </button>
             </div>
@@ -730,6 +870,30 @@ export default function Home() {
         )}
 
         <RoomCall roomCode={roomCode} call={call} />
+        {liveMic.phase !== 'off' && (
+          <div aria-label="Live microphone" className="mx-4 mt-2 rounded border border-[var(--theme-border)] p-2 text-sm">
+            <p role="status" className="text-xs text-[var(--theme-text-dim)]">
+              {liveMic.phase === 'connecting' ? 'Connecting microphone…' : liveMic.phase === 'speaking'
+                ? 'Listening to your turn…' : liveMic.phase === 'transcribing' ? 'Finishing transcript…'
+                : pendingVoiceTurn && isProcessing ? 'Your turn is queued' : 'Listening'}
+            </p>
+            {liveMic.caption && <p className="mt-1 break-words">{liveMic.caption}</p>}
+            {draftReady && liveMic.phase === 'speaking' && <p className="text-xs">Draft prepared. Still listening.</p>}
+          </div>
+        )}
+        {liveMic.error && <p role="alert" className="mx-4 mt-2 text-xs text-red-400">{liveMic.error}</p>}
+        {voices.error && <p role="alert" className="mx-4 mt-2 text-xs text-red-400">{voices.error}</p>}
+        {castError && <p role="alert" className="mx-4 mt-2 text-xs text-red-400">{castError}</p>}
+        {stageCardError && <p role="alert" className="mx-4 mt-2 text-xs text-red-400">{stageCardError}</p>}
+
+        {agentInfos.length > 0 && !hasReadySpeaker && (
+          <div className="mx-4 mt-2 flex flex-wrap items-center gap-2 text-sm text-[var(--theme-text-dim)]">
+            <span>Explore the stage and room controls. Connect a provider when you’re ready to start an AI conversation.</span>
+            <button type="button" className="btn-secondary px-3 py-1" onClick={() => setShowSettings(true)}>
+              Connect a provider
+            </button>
+          </div>
+        )}
 
         {/* Connection warning when offline */}
         {!isConnected && (
@@ -752,6 +916,8 @@ export default function Home() {
             blind={showBlindBadges}
             modelsRevealed={modelsRevealed || scenarioMode !== 'blind_panel'}
             scenarioMode={scenarioMode}
+            stageCard={stageCard}
+            onClearStageCard={clearStageCard}
             lastChunkAgentId={lastChunkAgentId}
             removedAgentId={stageRemoved?.id ?? null}
             removedAgentSnapshot={stageRemoved?.agent ?? null}
@@ -862,7 +1028,7 @@ export default function Home() {
             >
               {sidebarTitle}
             </h3>
-            <button onClick={handleReset} className="btn-secondary p-2" title="New chat">
+            <button onClick={handleReset} disabled={isProcessing} className="btn-secondary p-2" title="New chat">
               <Plus className="w-4 h-4 text-[var(--theme-text-dim)]" />
             </button>
           </div>
@@ -892,8 +1058,6 @@ export default function Home() {
         onClose={() => setShowSettings(false)}
         onAgentsChanged={fetchAgents}
       />
-
-      <OnboardingGate onOpenSettings={() => setShowSettings(true)} />
 
       {/* Reveal modal — classic view only (stage uses tile flip) */}
       <AnimatePresence>
@@ -953,13 +1117,23 @@ function SpeakerPicker({
   agents,
   selectedIds,
   onToggle,
+  onCount,
+  onModelsChanged,
+  onOpenSettings,
   disabled,
+  saving,
+  singleSpeaker,
   theme,
 }: {
   agents: AgentInfo[]
   selectedIds: string[]
   onToggle: (id: string) => void
+  onCount: (count: number) => void
+  onModelsChanged: () => void
+  onOpenSettings: () => void
   disabled?: boolean
+  saving: boolean
+  singleSpeaker: boolean
   theme: string
 }) {
   const [open, setOpen] = useState(false)
@@ -984,10 +1158,8 @@ function SpeakerPicker({
   }, [open])
 
   const selectedCount = selectedIds.length
-  const label =
-    theme === 'mission-control' || theme === 'cyberpunk'
-      ? `SPEAKERS ${selectedCount}`
-      : `Speakers (${selectedCount})`
+  const readyCount = agents.filter(agent => agent.available).length
+  const label = singleSpeaker ? 'Cast & models (1:1)' : `Cast & models (${selectedCount})`
 
   return (
     <div className="relative" ref={rootRef}>
@@ -1004,8 +1176,8 @@ function SpeakerPicker({
           color: 'var(--theme-text-dim)',
         }}
         aria-expanded={open}
-        aria-haspopup="listbox"
-        title="Select speakers"
+        aria-haspopup="dialog"
+        title="Choose speakers and models"
       >
         <Users className="w-3.5 h-3.5" />
         <span>{label}</span>
@@ -1021,16 +1193,31 @@ function SpeakerPicker({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4, scale: 0.98 }}
             transition={{ duration: 0.15 }}
-            className="absolute right-0 top-full mt-2 z-40 w-56 theme-panel border border-[var(--theme-border)] shadow-xl p-2"
+            className="absolute right-0 top-full mt-2 z-40 max-h-[70vh] w-72 max-w-[85vw] overflow-y-auto theme-panel border border-[var(--theme-border)] shadow-xl p-3 space-y-3"
             style={{
               borderRadius: theme === 'cyberpunk' ? 0 : 'var(--border-radius, 8px)',
             }}
-            role="listbox"
-            aria-label="Speaker selection"
+            role="dialog"
+            aria-label="Cast and models"
           >
-            <p className="px-2 py-1 text-[9px] font-mono uppercase tracking-wider text-[var(--theme-text-dim)]">
-              Cast
-            </p>
+            {singleSpeaker ? (
+              <p className="text-xs text-[var(--theme-text-dim)]">One-on-one uses Elena.</p>
+            ) : (
+              <>
+                <label className="block text-sm">
+                  Number of agents
+                  <select
+                    className="theme-input mt-1 w-full"
+                    value={selectedCount}
+                    disabled={disabled || saving || readyCount === 0}
+                    onChange={event => onCount(Number(event.target.value))}
+                  >
+                    {selectedCount === 0 && <option value={0}>No agents connected</option>}
+                    {Array.from({ length: readyCount }, (_, index) => index + 1).map(count => (
+                      <option key={count} value={count}>{count}</option>
+                    ))}
+                  </select>
+                </label>
             <ul className="space-y-0.5">
               {agents.map((agent) => {
                 const checked = selectedIds.includes(agent.id)
@@ -1049,7 +1236,7 @@ function SpeakerPicker({
                         type="checkbox"
                         className="rounded border-[var(--theme-border)] accent-[var(--theme-accent)]"
                         checked={checked}
-                        disabled={disabled || unavailable || onlyOne}
+                        disabled={disabled || saving || unavailable || onlyOne}
                         onChange={() => onToggle(agent.id)}
                       />
                       <span
@@ -1076,9 +1263,15 @@ function SpeakerPicker({
                 )
               })}
             </ul>
-            <p className="px-2 pt-1.5 pb-0.5 text-[9px] text-[var(--theme-text-dim)]">
-              At least one speaker required
-            </p>
+              </>
+            )}
+            <ModelPicker onChanged={onModelsChanged} />
+            <button type="button" className="btn-secondary w-full px-3 py-2 text-xs" onClick={() => {
+              setOpen(false)
+              onOpenSettings()
+            }}>
+              Provider and subscription settings
+            </button>
           </motion.div>
         )}
       </AnimatePresence>

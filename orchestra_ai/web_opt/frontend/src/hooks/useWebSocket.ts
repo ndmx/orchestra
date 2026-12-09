@@ -235,7 +235,7 @@ export function useWebSocket(options: WebSocketOptions) {
                 wantsFloor: false,
               })
             }
-          } else if (data.type === 'done') {
+          } else if (data.type === 'done' || data.type === 'turn_interrupted') {
             setIsProcessing(false)
             resetActivity()
             setCurrentPhase(null)
@@ -271,11 +271,11 @@ export function useWebSocket(options: WebSocketOptions) {
     isConnectingRef.current = false
   }, [])
 
-  const sendMessage = useCallback((content: string) => {
+  const sendMessage = useCallback((content: string, replyMode: "single" | "panel" = "panel") => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       console.log('Sending message:', content.substring(0, 50))
       const speaker = window.localStorage.getItem('orchestra-display-name') || undefined
-      wsRef.current.send(JSON.stringify({ content, speaker }))
+      wsRef.current.send(JSON.stringify({ content, speaker, reply_mode: replyMode }))
     } else {
       console.error('WebSocket not connected, state:', wsRef.current?.readyState)
     }
