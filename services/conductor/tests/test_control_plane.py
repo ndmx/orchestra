@@ -268,3 +268,62 @@ def test_agent_speech_uses_saved_openai_key_and_seat_voice(monkeypatch):
         audio = client.post("/agent-speech", json=payload)
         assert audio.headers["content-type"] == "audio/mpeg"
         assert audio.content == b"test audio"
+
+
+def test_live_mic_websocket_is_host_only_and_requires_key(monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+    import pytest
+
+    monkeypatch.setattr(main.sessions.default_keystore, "get", lambda name: None)
+    with TestClient(main.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
+        with pytest.raises(WebSocketDisconnect) as denied:
+            with client.websocket_connect("ws://127.0.0.1/ws/live-mic", headers={"Origin": "https://example.test"}):
+                pass
+        assert denied.value.code == 1008
+        with client.websocket_connect("ws://127.0.0.1/ws/live-mic", headers={"Origin": "http://127.0.0.1"}) as socket:
+            assert "OpenAI API key" in socket.receive_json()["message"]
+
+
+def test_live_mic_relay_streams_pcm_and_returns_final_transcript(monkeypatch):
+    import asyncio
+    import base64
+    import json
+    from conductor import live_mic
+
+    class Transcriber:
+        events = None
+
+        async def __aenter__(self):
+            self.events = asyncio.Queue()
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def send(self, raw):
+            event = json.loads(raw)
+            if event["type"] == "session.update":
+                assert event["session"]["audio"]["input"]["format"]["rate"] == 24000
+                await self.events.put({"type": "session.updated"})
+            elif event["type"] == "input_audio_buffer.append":
+                assert len(base64.b64decode(event["audio"])) == 5760
+            elif event["type"] == "input_audio_buffer.commit":
+                await self.events.put({"type": "input_audio_buffer.committed", "item_id": "one"})
+                await self.events.put({"type": "conversation.item.input_audio_transcription.completed",
+                                       "item_id": "one", "transcript": "A complete thought."})
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            return json.dumps(await self.events.get())
+
+    monkeypatch.setattr(live_mic, "connect", lambda *args, **kwargs: Transcriber())
+    monkeypatch.setattr(main.sessions.default_keystore, "get", lambda name: "test-key")
+    with TestClient(main.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
+        with client.websocket_connect("ws://127.0.0.1/ws/live-mic", headers={"Origin": "http://127.0.0.1"}) as socket:
+            assert socket.receive_json()["type"] == "ready"
+            socket.send_bytes(b"\0" * 5760)
+            socket.send_text("commit")
+            assert socket.receive_json()["type"] == "committed"
+            assert socket.receive_json() == {"type": "final", "id": "one", "text": "A complete thought."}

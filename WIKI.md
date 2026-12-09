@@ -57,6 +57,14 @@ Ask a panelist to put an idea or a short comparison on screen. The card appears
 below the cast and is shared with the room. Use **Clear card** on the host
 computer when the panel is ready to move on.
 
+### Use Live Mic
+
+Turn on **Live Mic** in the toolbar to transcribe your microphone as you speak.
+This sends microphone audio to OpenAI using your saved API key. Orchestra shows
+the live transcript and sends a turn automatically after a pause. When you
+start speaking again, it stops local agent voice playback. A running panel
+turn finishes before the next spoken turn is submitted.
+
 ### Run a GGUF model on your computer
 
 Open **API Settings → Local model**, browse to a GGUF file, and choose

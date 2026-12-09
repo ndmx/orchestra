@@ -38,6 +38,7 @@ from typing import Optional
 
 from fastapi import Depends, FastAPI, UploadFile, WebSocket, WebSocketDisconnect, HTTPException
 from conductor.local_admin import require_local_admin
+from conductor.live_mic import relay_microphone
 from conductor.local_model import LocalModel, browse_models, model_file
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
@@ -1036,6 +1037,11 @@ async def clear_stage_card():
 class AgentSpeech(BaseModel):
     agent: str = Field(max_length=80)
     text: str = Field(min_length=1, max_length=4000)
+
+
+@app.websocket("/ws/live-mic")
+async def live_mic(websocket: WebSocket):
+    await relay_microphone(websocket, sessions.default_keystore.get("OPENAI_API_KEY"))
 
 
 @app.post("/agent-speech", dependencies=[Depends(require_local_admin)])

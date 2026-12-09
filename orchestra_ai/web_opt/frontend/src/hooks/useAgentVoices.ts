@@ -20,6 +20,14 @@ export function useAgentVoices() {
 
   useEffect(() => () => controller.current?.abort(), [])
 
+  const interrupt = useCallback(() => {
+    if (!controller.current) return
+    controller.current.abort()
+    controller.current = new AbortController()
+    queue.current = Promise.resolve()
+    setSpeaking(false)
+  }, [])
+
   const toggle = () => {
     if (controller.current) {
       stop()
@@ -79,5 +87,5 @@ export function useAgentVoices() {
     })
   }, [stop])
 
-  return { enabled, speaking, error, toggle, enqueue, stop }
+  return { enabled, speaking, error, toggle, enqueue, stop, interrupt }
 }

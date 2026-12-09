@@ -3,7 +3,8 @@
 from ipaddress import ip_address
 from urllib.parse import urlsplit
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException
+from starlette.requests import HTTPConnection
 
 
 def _is_loopback(host: str) -> bool:
@@ -15,9 +16,10 @@ def _is_loopback(host: str) -> bool:
         return False
 
 
-def require_local_admin(request: Request) -> None:
+def require_local_admin(request: HTTPConnection) -> None:
     origin = request.headers.get("origin")
-    expected_origin = f"{request.url.scheme}://{request.url.netloc}"
+    scheme = {"ws": "http", "wss": "https"}.get(request.url.scheme, request.url.scheme)
+    expected_origin = f"{scheme}://{request.url.netloc}"
     if (
         request.client is None
         or not _is_loopback(request.client.host)

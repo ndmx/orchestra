@@ -10,6 +10,7 @@ import ModelPicker from '@/components/ModelPicker'
 import SettingsModal from '@/components/SettingsModal'
 import type { AgentInfo } from '@/components/SettingsModal'
 import type { StageCard } from '@/components/stage/StageView'
+import { useLiveMic } from '@/hooks/useLiveMic'
 import { useAgentVoices } from '@/hooks/useAgentVoices'
 import StageView from '@/components/stage/StageView'
 import StageRecorder from '@/components/stage/StageRecorder'
@@ -67,6 +68,8 @@ export default function Home() {
   const [stageCardError, setStageCardError] = useState('')
   const voices = useAgentVoices()
   const enqueueVoice = voices.enqueue
+  const muteInterruptedReply = useRef(false)
+  const [pendingVoiceTurn, setPendingVoiceTurn] = useState('')
   const [input, setInput] = useState('')
   const [activeAgent, setActiveAgent] = useState<string | null>(null)
   const [chats, setChats] = useState<ChatSummary[]>([])
@@ -198,11 +201,11 @@ export default function Home() {
     } else if (data.type === 'agent_metadata') {
       setMessages(prev => prev.map(msg => msg.agentId === data.agent_id && msg.isStreaming ? { ...msg, signal: data.signal || 'none' } : msg))
     } else if (data.type === 'agent_done') {
-      if (typeof data.full_content === 'string') enqueueVoice(data.agent_id || '', data.full_content)
+      if (!muteInterruptedReply.current && typeof data.full_content === 'string') enqueueVoice(data.agent_id || '', data.full_content)
       setMessages(prev => prev.map(msg => msg.agentId === data.agent_id && msg.isStreaming ? { ...msg, isStreaming: false, content: data.full_content || msg.content } : msg))
       setTimeout(() => setActiveAgent(null), 200)
     } else if (data.type === 'agent_response') {
-      if (typeof data.content === 'string') enqueueVoice(data.agent_id || '', data.content)
+      if (!muteInterruptedReply.current && typeof data.content === 'string') enqueueVoice(data.agent_id || '', data.content)
       setActiveAgent(data.agent_id)
       setMessages(prev => [...prev, {
         id: `${Date.now()}-${data.agent_id}`, type: 'agent', agentId: data.agent_id, agentName: data.agent_name,
@@ -391,15 +394,35 @@ export default function Home() {
     ? availableSpeakerIds.includes('elena')
     : availableSpeakerIds.length > 0
 
-  const handleSend = () => {
-    if (!input.trim() || isProcessing || !isConnected) return
+  const submitTurn = useCallback((content: string) => {
+    if (!content.trim() || isProcessing || !isConnected) return false
     if (agentInfos.length > 0 && !hasReadySpeaker) {
       setShowSettings(true)
-      return
+      return false
     }
-    setMessages(prev => [...prev, { id: `user-${Date.now()}`, type: 'user', content: input, timestamp: new Date().toISOString() }])
-    sendMessage(input)
-    setInput('')
+    muteInterruptedReply.current = false
+    setMessages(prev => [...prev, { id: `user-${Date.now()}`, type: 'user', content, timestamp: new Date().toISOString() }])
+    sendMessage(content)
+    return true
+  }, [agentInfos.length, hasReadySpeaker, isConnected, isProcessing, sendMessage])
+
+  const liveMic = useLiveMic({
+    localStream: call.localStream,
+    onSpeechStart: () => {
+      muteInterruptedReply.current = true
+      voices.interrupt()
+    },
+    onTurn: text => setPendingVoiceTurn(previous => previous ? `${previous} ${text}` : text),
+  })
+
+  useEffect(() => {
+    if (!pendingVoiceTurn || isProcessing || !isConnected || liveMic.phase === 'speaking' || liveMic.phase === 'transcribing') return
+    if (!submitTurn(pendingVoiceTurn)) setInput(pendingVoiceTurn)
+    setPendingVoiceTurn('')
+  }, [pendingVoiceTurn, isProcessing, isConnected, liveMic.phase, submitTurn])
+
+  const handleSend = () => {
+    if (submitTurn(input)) setInput('')
   }
 
   const handleReset = async () => {
@@ -629,6 +652,20 @@ export default function Home() {
                 Agent voices {voices.enabled ? 'on' : 'off'}
               </button>
               {voices.enabled && <span role="status" className="text-xs">AI voices{voices.speaking ? ' · speaking' : ''}</span>}
+              <button
+                type="button"
+                className="btn-secondary px-3 py-1.5 text-xs"
+                aria-pressed={liveMic.phase !== 'off'}
+                onClick={() => {
+                  if (liveMic.phase !== 'off') {
+                    setPendingVoiceTurn('')
+                  }
+                  void liveMic.toggle()
+                }}
+                title="Stream your microphone to OpenAI for transcription"
+              >
+                Live Mic {liveMic.phase === 'off' ? 'off' : 'on'}
+              </button>
               <ConnectionStatus isConnected={isConnected} theme={theme} />
               {messages.length > 0 && (
                 <button
@@ -756,6 +793,17 @@ export default function Home() {
         )}
 
         <RoomCall roomCode={roomCode} call={call} />
+        {liveMic.phase !== 'off' && (
+          <div aria-label="Live microphone" className="mx-4 mt-2 rounded border border-[var(--theme-border)] p-2 text-sm">
+            <p role="status" className="text-xs text-[var(--theme-text-dim)]">
+              {liveMic.phase === 'connecting' ? 'Connecting microphone…' : liveMic.phase === 'speaking'
+                ? 'Listening to your turn…' : liveMic.phase === 'transcribing' ? 'Finishing transcript…'
+                : pendingVoiceTurn && isProcessing ? 'Your turn is queued' : 'Listening'}
+            </p>
+            {liveMic.caption && <p className="mt-1 break-words">{liveMic.caption}</p>}
+          </div>
+        )}
+        {liveMic.error && <p role="alert" className="mx-4 mt-2 text-xs text-red-400">{liveMic.error}</p>}
         {voices.error && <p role="alert" className="mx-4 mt-2 text-xs text-red-400">{voices.error}</p>}
         {stageCardError && <p role="alert" className="mx-4 mt-2 text-xs text-red-400">{stageCardError}</p>}
 
