@@ -13,6 +13,10 @@ on:
       - "services/conductor/**"
       - "uv.lock"
   workflow_dispatch:
+    inputs:
+      source_tag:
+        description: "Build an existing Orchestra release tag"
+        type: string
 
 permissions:
   contents: read
@@ -23,7 +27,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: macos-26
             arch: arm64
             artifact: Orchestra-macos-arm64
           - os: macos-15-intel
@@ -49,6 +53,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_tag || github.ref }}
 
       - uses: actions/setup-python@v5
         with:
@@ -84,10 +90,12 @@ jobs:
 
       - name: Smoke test packaged app
         shell: bash
+        env:
+          ORCHESTRA_BUILD_REF: ${{ inputs.source_tag || github.ref_name }}
         run: |
           binary=dist/Orchestra
           if [[ "$RUNNER_OS" == Windows ]]; then binary+=.exe; fi
-          uv run --no-sync python apps/orchestra-desktop/scripts/smoke.py "$binary"
+          GITHUB_REF_NAME="$ORCHESTRA_BUILD_REF" uv run --no-sync python apps/orchestra-desktop/scripts/smoke.py "$binary"
 
       - name: Stage artifact
         shell: bash
