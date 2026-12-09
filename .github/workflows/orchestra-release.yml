@@ -63,6 +63,19 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v4
 
+      # Intel macOS builds cryptography from source. Static linking keeps its
+      # OpenSSL separate from the version bundled with CPython.
+      - name: Configure OpenSSL on Intel macOS
+        if: matrix.os == 'macos-15-intel'
+        shell: bash
+        run: |
+          openssl_prefix="$(brew --prefix openssl@3)"
+          test -f "$openssl_prefix/lib/libssl.a"
+          test -f "$openssl_prefix/lib/libcrypto.a"
+          echo "OPENSSL_DIR=$openssl_prefix" >> "$GITHUB_ENV"
+          echo "OPENSSL_STATIC=1" >> "$GITHUB_ENV"
+          uv cache clean cryptography
+
       - name: Build UI + binary
         shell: bash
         run: |
