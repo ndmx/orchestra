@@ -1060,17 +1060,22 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
 
           {/* Body */}
           <div className="p-6 space-y-6">
+            <nav aria-label="Provider settings sections" className="flex flex-wrap gap-2">
+              <a href="#provider-api-keys" className="btn-secondary px-3 py-2 text-xs">API keys</a>
+              <a href="#provider-sign-in" className="btn-secondary px-3 py-2 text-xs">Subscription sign-in</a>
+              <a href="#provider-agent-backing" className="btn-secondary px-3 py-2 text-xs">Agent backing</a>
+            </nav>
             <ControlPanel />
             {/* Info box */}
-            <div className="theme-card p-4 border-l-4" style={{ borderLeftColor: 'var(--theme-accent)' }}>
+            <div id="provider-api-keys" className="theme-card p-4 border-l-4" style={{ borderLeftColor: 'var(--theme-accent)' }}>
               <div className="flex gap-3">
                 <AlertCircle className="w-5 h-5 text-[var(--theme-accent)] flex-shrink-0 mt-0.5" />
                 <div className="text-sm text-[var(--theme-text-dim)]">
                   <p className="mb-2">
-                    API keys are stored locally in your browser and never sent to our servers.
+                    Orchestra saves API keys on the host computer and uses them to call your model providers.
                   </p>
                   <p>
-                    You need at least one AI provider key. Each agent uses a specific provider.
+                    To start an AI conversation, add an API key or assign a subscription to an agent.
                   </p>
                 </div>
               </div>
@@ -1148,7 +1153,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
             </div>
 
             {/* Subscription Sign-In (device-code OAuth) */}
-            <div className="space-y-4 pt-2 border-t border-[var(--theme-border)]">
+            <div id="provider-sign-in" className="space-y-4 pt-2 border-t border-[var(--theme-border)]">
               <div className="flex items-start gap-2">
                 <Shield className="w-4 h-4 text-[var(--theme-accent)] mt-0.5 flex-shrink-0" />
                 <div>
@@ -1165,7 +1170,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
                   </h3>
                   <p className="text-[11px] text-[var(--theme-text-dim)] mt-1 leading-relaxed">
                     Use a SuperGrok or ChatGPT subscription instead of (or alongside) API keys.
-                    Sign in with a one-time code, then assign a login as persona backing under Cast.
+                    After signing in, choose the login under Backing for each agent you want it to run. You can use the same login for multiple agents.
                   </p>
                 </div>
               </div>
@@ -1341,7 +1346,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
             </div>
 
             {/* Cast — persona names & avatars */}
-            <div className="space-y-4 pt-2 border-t border-[var(--theme-border)]">
+            <div id="provider-agent-backing" className="space-y-4 pt-2 border-t border-[var(--theme-border)]">
               <div className="flex items-start gap-2">
                 <Users className="w-4 h-4 text-[var(--theme-accent)] mt-0.5 flex-shrink-0" />
                 <div>

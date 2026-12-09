@@ -6,6 +6,7 @@ import { Send, RotateCcw, Sparkles, MessageCircle, Plus, Clock, Radio, Zap, Term
 import AgentSidebar from '@/components/AgentSidebar'
 import ChatMessage from '@/components/ChatMessage'
 import TypingIndicator from '@/components/TypingIndicator'
+import ModelPicker from '@/components/ModelPicker'
 import SettingsModal from '@/components/SettingsModal'
 import type { AgentInfo } from '@/components/SettingsModal'
 import StageView from '@/components/stage/StageView'
@@ -78,6 +79,8 @@ export default function Home() {
    * Changing this clears messages and reconnects.
    */
   const [selectedSpeakers, setSelectedSpeakers] = useState<string[]>([])
+  const [castSaving, setCastSaving] = useState(false)
+  const [castError, setCastError] = useState('')
   /**
    * Speakers retired mid-session via agent_removed — unchecked in picker without
    * reconnecting the WS (show continues with remaining cast).
@@ -295,7 +298,7 @@ export default function Home() {
   /** Current picker selection (default: all available), minus mid-session drops */
   const effectiveSelection = useMemo(() => {
     const base = selectedSpeakers.length > 0 ? selectedSpeakers : availableSpeakerIds
-    return base.filter((id) => !sessionDropped.has(id))
+    return base.filter((id) => availableSpeakerIds.includes(id) && !sessionDropped.has(id))
   }, [selectedSpeakers, availableSpeakerIds, sessionDropped])
 
   const handleModeChange = (mode: ScenarioMode) => {
@@ -317,31 +320,41 @@ export default function Home() {
     })
   }
 
+  const saveCast = async (next: string[]) => {
+    setCastSaving(true)
+    setCastError('')
+    try {
+      const response = await fetch(`${apiUrl()}/settings`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cast: next }),
+      })
+      if (!response.ok) throw new Error('Could not update the cast.')
+      setSelectedSpeakers(next)
+      setSessionDropped(new Set())
+      setMessages([])
+      setCurrentChatId(null)
+      setActiveAgent(null)
+      setShowReveal(false)
+      setModelsRevealed(false)
+      setLastChunkAgentId(null)
+      setStageRemoved(null)
+    } catch {
+      setCastError('Could not update the cast. Try again.')
+    } finally {
+      setCastSaving(false)
+    }
+  }
+
   const handleSpeakerToggle = (agentId: string) => {
-    const info = agentInfos.find((a) => a.id === agentId)
-    if (info && !info.available) return
+    const selected = effectiveSelection.includes(agentId)
+    if (selected && effectiveSelection.length <= 1) return
+    void saveCast(selected ? effectiveSelection.filter(id => id !== agentId) : [...effectiveSelection, agentId])
+  }
 
-    const current = effectiveSelection
-    const isSelected = current.includes(agentId)
-    if (isSelected && current.length <= 1) return // at least one must stay selected
-
-    const next = isSelected
-      ? current.filter((id) => id !== agentId)
-      : [...current, agentId]
-
-    setSessionDropped(new Set())
-    setMessages([])
-    setCurrentChatId(null)
-    setActiveAgent(null)
-    setShowReveal(false)
-    setModelsRevealed(false)
-    setLastChunkAgentId(null)
-    setStageRemoved(null)
-    void fetch(`${apiUrl()}/settings`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cast: next }),
-    }).finally(() => setSelectedSpeakers(next))
+  const handleSpeakerCount = (count: number) => {
+    const ordered = Array.from(new Set([...effectiveSelection, ...availableSpeakerIds]))
+    void saveCast(ordered.slice(0, count))
   }
 
   const handleDismissReveal = () => {
@@ -349,9 +362,13 @@ export default function Home() {
     clearReveal()
   }
 
+  const hasReadySpeaker = scenarioMode === 'chat_1on1'
+    ? availableSpeakerIds.includes('elena')
+    : availableSpeakerIds.length > 0
+
   const handleSend = () => {
     if (!input.trim() || isProcessing || !isConnected) return
-    if (agentInfos.length > 0 && availableSpeakerIds.length === 0) {
+    if (agentInfos.length > 0 && !hasReadySpeaker) {
       setShowSettings(true)
       return
     }
@@ -563,22 +580,19 @@ export default function Home() {
                 disabled={isProcessing}
                 theme={theme}
               />
-              {scenarioMode !== 'chat_1on1' && (
-                <SpeakerPicker
-                  agents={agentInfos.length > 0 ? agentInfos : AGENTS.map((a) => ({
-                    id: a.id,
-                    name: a.name,
-                    role: a.role,
-                    color: a.color,
-                    available: true,
-                    custom_provider: false,
-                  }))}
-                  selectedIds={effectiveSelection}
-                  onToggle={handleSpeakerToggle}
-                  disabled={isProcessing}
-                  theme={theme}
-                />
-              )}
+              <SpeakerPicker
+                agents={agentInfos}
+                selectedIds={effectiveSelection}
+                onToggle={handleSpeakerToggle}
+                onCount={handleSpeakerCount}
+                onModelsChanged={fetchAgents}
+                onOpenSettings={() => setShowSettings(true)}
+                disabled={isProcessing}
+                saving={castSaving}
+                error={castError}
+                singleSpeaker={scenarioMode === 'chat_1on1'}
+                theme={theme}
+              />
               <ConnectionStatus isConnected={isConnected} theme={theme} />
               {messages.length > 0 && (
                 <button
@@ -707,7 +721,7 @@ export default function Home() {
 
         <RoomCall roomCode={roomCode} call={call} />
 
-        {agentInfos.length > 0 && availableSpeakerIds.length === 0 && (
+        {agentInfos.length > 0 && !hasReadySpeaker && (
           <div className="mx-4 mt-2 flex flex-wrap items-center gap-2 text-sm text-[var(--theme-text-dim)]">
             <span>Explore the stage and room controls. Connect a provider when you’re ready to start an AI conversation.</span>
             <button type="button" className="btn-secondary px-3 py-1" onClick={() => setShowSettings(true)}>
@@ -936,13 +950,25 @@ function SpeakerPicker({
   agents,
   selectedIds,
   onToggle,
+  onCount,
+  onModelsChanged,
+  onOpenSettings,
   disabled,
+  saving,
+  error,
+  singleSpeaker,
   theme,
 }: {
   agents: AgentInfo[]
   selectedIds: string[]
   onToggle: (id: string) => void
+  onCount: (count: number) => void
+  onModelsChanged: () => void
+  onOpenSettings: () => void
   disabled?: boolean
+  saving: boolean
+  error: string
+  singleSpeaker: boolean
   theme: string
 }) {
   const [open, setOpen] = useState(false)
@@ -967,10 +993,8 @@ function SpeakerPicker({
   }, [open])
 
   const selectedCount = selectedIds.length
-  const label =
-    theme === 'mission-control' || theme === 'cyberpunk'
-      ? `SPEAKERS ${selectedCount}`
-      : `Speakers (${selectedCount})`
+  const readyCount = agents.filter(agent => agent.available).length
+  const label = singleSpeaker ? 'Cast & models (1:1)' : `Cast & models (${selectedCount})`
 
   return (
     <div className="relative" ref={rootRef}>
@@ -987,8 +1011,8 @@ function SpeakerPicker({
           color: 'var(--theme-text-dim)',
         }}
         aria-expanded={open}
-        aria-haspopup="listbox"
-        title="Select speakers"
+        aria-haspopup="dialog"
+        title="Choose speakers and models"
       >
         <Users className="w-3.5 h-3.5" />
         <span>{label}</span>
@@ -1004,16 +1028,31 @@ function SpeakerPicker({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4, scale: 0.98 }}
             transition={{ duration: 0.15 }}
-            className="absolute right-0 top-full mt-2 z-40 w-56 theme-panel border border-[var(--theme-border)] shadow-xl p-2"
+            className="absolute right-0 top-full mt-2 z-40 max-h-[70vh] w-72 max-w-[85vw] overflow-y-auto theme-panel border border-[var(--theme-border)] shadow-xl p-3 space-y-3"
             style={{
               borderRadius: theme === 'cyberpunk' ? 0 : 'var(--border-radius, 8px)',
             }}
-            role="listbox"
-            aria-label="Speaker selection"
+            role="dialog"
+            aria-label="Cast and models"
           >
-            <p className="px-2 py-1 text-[9px] font-mono uppercase tracking-wider text-[var(--theme-text-dim)]">
-              Cast
-            </p>
+            {singleSpeaker ? (
+              <p className="text-xs text-[var(--theme-text-dim)]">One-on-one uses Elena.</p>
+            ) : (
+              <>
+                <label className="block text-sm">
+                  Number of agents
+                  <select
+                    className="theme-input mt-1 w-full"
+                    value={selectedCount}
+                    disabled={disabled || saving || readyCount === 0}
+                    onChange={event => onCount(Number(event.target.value))}
+                  >
+                    {selectedCount === 0 && <option value={0}>No agents connected</option>}
+                    {Array.from({ length: readyCount }, (_, index) => index + 1).map(count => (
+                      <option key={count} value={count}>{count}</option>
+                    ))}
+                  </select>
+                </label>
             <ul className="space-y-0.5">
               {agents.map((agent) => {
                 const checked = selectedIds.includes(agent.id)
@@ -1032,7 +1071,7 @@ function SpeakerPicker({
                         type="checkbox"
                         className="rounded border-[var(--theme-border)] accent-[var(--theme-accent)]"
                         checked={checked}
-                        disabled={disabled || unavailable || onlyOne}
+                        disabled={disabled || saving || unavailable || onlyOne}
                         onChange={() => onToggle(agent.id)}
                       />
                       <span
@@ -1059,9 +1098,16 @@ function SpeakerPicker({
                 )
               })}
             </ul>
-            <p className="px-2 pt-1.5 pb-0.5 text-[9px] text-[var(--theme-text-dim)]">
-              At least one speaker required
-            </p>
+              </>
+            )}
+            {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
+            <ModelPicker onChanged={onModelsChanged} />
+            <button type="button" className="btn-secondary w-full px-3 py-2 text-xs" onClick={() => {
+              setOpen(false)
+              onOpenSettings()
+            }}>
+              Provider and subscription settings
+            </button>
           </motion.div>
         )}
       </AnimatePresence>

@@ -87,7 +87,7 @@ jobs:
         run: |
           binary=dist/Orchestra
           if [[ "$RUNNER_OS" == Windows ]]; then binary+=.exe; fi
-          python apps/orchestra-desktop/scripts/smoke.py "$binary"
+          uv run --no-sync python apps/orchestra-desktop/scripts/smoke.py "$binary"
 
       - name: Stage artifact
         shell: bash

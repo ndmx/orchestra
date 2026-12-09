@@ -24,6 +24,11 @@ from ..config.models import ModelConfig
 from ..oauth import openai as _openai_flow
 from ..oauth import xai as _xai_flow
 
+from ..keystore import KeyStore
+from ..memory import (MemoryStore, RoomMemory, propose_persona_tuning,
+                      summarize_episode)
+from ..orchestration import Orchestrator
+from .manager import ActionManager
 
 def _oauth_model_config(provider: str, token_store) -> ModelConfig:
     flow = {"xai": _xai_flow, "openai": _openai_flow}[provider]
@@ -41,13 +46,27 @@ def _oauth_model_config(provider: str, token_store) -> ModelConfig:
         token_getter=token_store.token_getter(provider),
         extra_headers=extra,
     )
-from ..keystore import KeyStore
-from ..memory import (MemoryStore, RoomMemory, propose_persona_tuning,
-                      summarize_episode)
-from ..orchestration import Orchestrator
-from .manager import ActionManager
 
 logger = logging.getLogger("orchestra.session")
+
+
+def resolve_model(base, custom, subscription, token_store, override=None):
+    """Resolve a persona's provider and model the same way for the UI and show."""
+    if subscription and token_store is not None:
+        base = _oauth_model_config(subscription, token_store)
+    elif custom:
+        base = ModelConfig(
+            provider="openai_compatible",
+            model_name=custom["model_name"],
+            api_key=custom.get("api_key", ""),
+            base_url=custom["base_url"],
+        )
+    override = override or {}
+    return dc_replace(
+        base,
+        model_name=override.get("model_name") or base.model_name,
+        max_tokens=int(override.get("max_tokens") or base.max_tokens),
+    )
 
 
 class Session:
@@ -100,27 +119,13 @@ class Session:
                 if agent_id in configs and p.get("display_name"):
                     configs[agent_id] = dc_replace(configs[agent_id],
                                                    name=p["display_name"])
-            for agent_id, o in self.provider_overrides.items():
-                if agent_id in configs:
-                    configs[agent_id] = dc_replace(configs[agent_id], model=ModelConfig(
-                        provider="openai_compatible",
-                        model_name=o["model_name"],
-                        api_key=o.get("api_key", ""),
-                        base_url=o["base_url"],
-                    ))
-            for agent_id, prov in self.oauth_overrides.items():
-                if agent_id in configs and self.token_store is not None:
-                    configs[agent_id] = dc_replace(
-                        configs[agent_id],
-                        model=_oauth_model_config(prov, self.token_store))
-            for agent_id, chosen in self.model_overrides.items():
-                if agent_id not in configs:
-                    continue
-                model = configs[agent_id].model
-                configs[agent_id] = dc_replace(configs[agent_id], model=dc_replace(
-                    model,
-                    model_name=chosen.get("model_name") or model.model_name,
-                    max_tokens=int(chosen.get("max_tokens") or model.max_tokens),
+            for agent_id, config in configs.items():
+                configs[agent_id] = dc_replace(config, model=resolve_model(
+                    config.model,
+                    self.provider_overrides.get(agent_id),
+                    self.oauth_overrides.get(agent_id),
+                    self.token_store,
+                    self.model_overrides.get(agent_id),
                 ))
             briefs = {aid: self.memory.brief_for(aid) for aid in configs}
             overlays = {aid: self.memory.persona_overlay_for(aid) for aid in configs}
@@ -349,10 +354,13 @@ class SessionStore:
                 session.rebuild()
 
     def set_model_override(self, agent_id: str, model_name: Optional[str] = None,
-                            max_tokens: Optional[int] = None) -> dict:
+                            max_tokens: Optional[int] = None,
+                            reset_model: bool = False) -> dict:
         """Change a built-in seat's model id and reply cap. Applies on the next build."""
         slot = dict(self.model_overrides.get(agent_id) or {})
-        if model_name:
+        if reset_model:
+            slot.pop("model_name", None)
+        elif model_name:
             slot["model_name"] = model_name.strip()
         if max_tokens is not None:
             slot["max_tokens"] = max(64, min(int(max_tokens), 8192))

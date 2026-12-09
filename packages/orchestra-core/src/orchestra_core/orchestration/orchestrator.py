@@ -47,7 +47,7 @@ class Orchestrator:
         configs = agent_configs if agent_configs is not None else get_agent_configs()
 
         wanted = self.scenario.cast
-        if cast_filter is not None:
+        if cast_filter is not None and self.scenario.name != "chat_1on1":
             requested = {c.lower() for c in cast_filter}
             wanted = [n for n in wanted if n in requested]
 

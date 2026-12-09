@@ -163,6 +163,13 @@ def test_settings_memory_folder_and_model():
         assert pat["model_name"] == "gpt-5.4"
         assert pat["max_tokens"] == 300
 
+        reset = client.put("/seats/pat", json={"reset_model": True})
+        assert reset.status_code == 200
+        seats = client.get("/settings").json()["seats"]
+        pat = next(seat for seat in seats if seat["id"] == "pat")
+        assert pat["model_name"] == pat["default_model"]
+        assert pat["max_tokens"] == 300
+
 
 def test_mcp_tool_reads_settings():
     with TestClient(main.app) as client:

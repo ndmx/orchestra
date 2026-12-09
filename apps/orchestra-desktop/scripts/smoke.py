@@ -10,6 +10,8 @@ import tempfile
 import time
 from urllib.request import Request, urlopen
 
+from websockets.sync.client import connect
+
 
 def smoke(binary: Path) -> None:
     with socket.socket() as listener:
@@ -39,6 +41,12 @@ def smoke(binary: Path) -> None:
             assert health["ui"], health
             with urlopen(url, timeout=5) as response:
                 assert b"<title>Orchestra" in response.read()
+            with connect(f"ws://127.0.0.1:{port}/ws/chat") as websocket:
+                for _ in range(10):
+                    if json.loads(websocket.recv(timeout=5))["type"] == "cast":
+                        break
+                else:
+                    raise AssertionError("Orchestra did not send its cast")
             with urlopen(Request(f"{url}/updates/quit", method="POST"), timeout=5) as response:
                 assert response.status == 200
             assert process.wait(timeout=10) == 0

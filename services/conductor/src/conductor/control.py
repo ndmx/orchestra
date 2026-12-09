@@ -319,11 +319,25 @@ def _load() -> None:
         _memory().relocate(memory_dir)
 
 
+def restore_subscription_backing() -> None:
+    store = _sessions()
+    saved = _state["saved"].get("oauth_overrides") or {}
+    if store.token_store is not None and isinstance(saved, dict):
+        for agent_id, provider in saved.items():
+            if agent_id in BUILTIN_SEATS and provider in ("openai", "xai") and store.token_store.is_signed_in(provider):
+                store.set_oauth_backing(agent_id, provider)
+
+
+def save_subscription_backing() -> None:
+    _save()
+
+
 def _save() -> None:
     hub = _hub()
     home = hub.rooms.get(hub.home_code or "")
     saved = dict(_state.get("saved") or {})
     saved["model_overrides"] = _sessions().model_overrides
+    saved["oauth_overrides"] = _sessions().oauth_overrides
     saved["memory_dir"] = str(_memory()._dir)
     if home is not None:
         saved.update({
@@ -443,19 +457,26 @@ def _may_speak(room: Room, token: str, seat: Seat) -> None:
 
 def seat_catalog() -> list[dict]:
     from orchestra_core import get_agent_configs
+    from orchestra_core.session.store import resolve_model
 
-    configs = get_agent_configs(_sessions().default_keystore)
+    store = _sessions()
+    configs = get_agent_configs(store.default_keystore)
     rows = []
     for agent_id in BUILTIN_SEATS:
         cfg = configs[agent_id]
-        chosen = _sessions().model_overrides.get(agent_id) or {}
+        subscription = store.oauth_overrides.get(agent_id)
+        default = resolve_model(cfg.model, store.provider_overrides.get(agent_id),
+                                subscription, store.token_store)
+        chosen = store.model_overrides.get(agent_id) or {}
         rows.append({
             "id": agent_id,
-            "name": (_sessions().persona_overrides.get(agent_id) or {}).get("display_name") or cfg.name,
+            "name": (store.persona_overrides.get(agent_id) or {}).get("display_name") or cfg.name,
             "role": cfg.role,
-            "provider": cfg.model.provider,
-            "model_name": chosen.get("model_name") or cfg.model.model_name,
-            "max_tokens": int(chosen.get("max_tokens") or cfg.model.max_tokens),
+            "provider": subscription or default.provider,
+            "subscription": subscription,
+            "model_name": chosen.get("model_name") or default.model_name,
+            "default_model": default.model_name,
+            "max_tokens": int(chosen.get("max_tokens") or default.max_tokens),
         })
     return rows
 
@@ -497,6 +518,7 @@ class UpdatesCheckBody(BaseModel):
 
 
 class ModelUpdate(BaseModel):
+    reset_model: bool = False
     model_name: Optional[str] = None
     max_tokens: Optional[int] = None
 
@@ -661,6 +683,7 @@ async def put_seat(agent_id: str, body: ModelUpdate):
         agent_id,
         model_name=body.model_name.strip() if body.model_name else None,
         max_tokens=body.max_tokens,
+        reset_model=body.reset_model,
     )
     _save()
     return {"status": "ok", "agent_id": agent_id, **slot}

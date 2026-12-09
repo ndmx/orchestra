@@ -287,6 +287,7 @@ control.bind(sessions, memory)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     _load_tokens()
+    control.restore_subscription_backing()
     control.ensure_room()
     logger.info("Orchestra backend ready (sessions are created per client)")
     yield
@@ -911,6 +912,7 @@ async def oauth_logout(provider: str):
         if prov == provider:
             sessions.set_oauth_backing(agent_id, None)
     _persist_tokens()
+    control.save_subscription_backing()
     return {"status": "ok", "was_signed_in": existed}
 
 
@@ -924,6 +926,7 @@ async def set_persona_backing(backing: OAuthBacking):
         raise HTTPException(status_code=400,
                             detail=f"Not signed in to {backing.provider}")
     sessions.set_oauth_backing(agent_id, backing.provider)
+    control.save_subscription_backing()
     return {"status": "ok", "agent_id": agent_id, "provider": backing.provider}
 
 
