@@ -11,9 +11,8 @@ from pathlib import Path
 import sys
 import threading
 from typing import Literal
-import webbrowser
 
-from conductor.desktop_window import open_window
+from conductor.desktop_window import open_default_browser, open_window
 
 
 def add_launch_arguments(parser: argparse.ArgumentParser) -> None:
@@ -119,7 +118,8 @@ def run(host: str = "127.0.0.1", port: int = 8000, ui_dir: Path | None = None, *
                 return
             print("Could not open an Orchestra window with Chrome, Chromium, or Edge. Opening your browser.",
                   file=sys.stderr)
-        webbrowser.open(url, new=2)
+        if not open_default_browser(url):
+            print(f"Open Orchestra in your browser at {url}", file=sys.stderr)
 
     if interface != "headless" and _running_local_ui(browse_host, port):
         url = f"http://{url_host}:{port}/"

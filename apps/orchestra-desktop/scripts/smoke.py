@@ -13,6 +13,22 @@ from urllib.request import Request, urlopen
 from websockets.sync.client import connect
 
 
+def smoke_linux_browser(binary: Path, data: Path, port: int, env: dict[str, str]) -> None:
+    launcher = data / "xdg-open"
+    probe = data / "opened-url"
+    launcher.write_text('#!/bin/sh\nprintf "%s\\n" "$1" > "$ORCHESTRA_BROWSER_PROBE"\n')
+    launcher.chmod(0o755)
+    subprocess.run(
+        [str(binary.resolve()), "--browser", "--port", str(port)],
+        cwd=data,
+        env={**env, "PATH": f"{data}{os.pathsep}{os.environ['PATH']}",
+             "ORCHESTRA_BROWSER_PROBE": str(probe)},
+        check=True,
+        timeout=15,
+    )
+    assert probe.read_text().strip() == f"http://127.0.0.1:{port}/"
+
+
 def smoke(binary: Path) -> None:
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -52,6 +68,8 @@ def smoke(binary: Path) -> None:
                         break
                 else:
                     raise AssertionError("Orchestra did not send its cast")
+            if sys.platform.startswith("linux"):
+                smoke_linux_browser(binary, Path(data), port, env)
             with urlopen(Request(f"{url}/updates/quit", method="POST"), timeout=5) as response:
                 assert response.status == 200
             assert process.wait(timeout=10) == 0

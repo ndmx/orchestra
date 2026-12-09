@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import webbrowser
 
 
 def _chromium_candidates() -> Iterator[Path]:
@@ -50,23 +51,31 @@ def _start_browser(command: list[str]) -> subprocess.Popen:
     return subprocess.Popen(command, **options)
 
 
+def _open_external(command: list[str]) -> bool:
+    try:
+        process = _start_browser(command)
+    except OSError:
+        return False
+    try:
+        # A second invocation can hand off to an existing browser process.
+        return process.wait(timeout=1) == 0
+    except subprocess.TimeoutExpired:
+        threading.Thread(target=process.wait, daemon=True).start()
+        return True
+
+
+def open_default_browser(url: str) -> bool:
+    if sys.platform.startswith("linux") and getattr(sys, "frozen", False):
+        # Use the desktop's browser handler without inheriting PyInstaller libraries.
+        opener = shutil.which("xdg-open")
+        return opener is not None and _open_external([opener, url])
+    return webbrowser.open(url, new=2)
+
+
 def open_window(url: str, profile: Path) -> bool:
     flags = [f"--app={url}", f"--user-data-dir={profile}", "--no-first-run",
              "--no-default-browser-check", "--disable-background-mode"]
     if sys.platform.startswith("linux"):
         flags.append("--class=orchestra")
-    for executable in dict.fromkeys(_chromium_candidates()):
-        if not executable.is_file():
-            continue
-        try:
-            process = _start_browser([str(executable), *flags])
-        except OSError:
-            continue
-        try:
-            # A second invocation can hand off to an existing window process.
-            if process.wait(timeout=1) == 0:
-                return True
-        except subprocess.TimeoutExpired:
-            threading.Thread(target=process.wait, daemon=True).start()
-            return True
-    return False
+    return any(_open_external([str(executable), *flags])
+               for executable in dict.fromkeys(_chromium_candidates()) if executable.is_file())
