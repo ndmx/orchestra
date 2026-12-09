@@ -38,6 +38,7 @@ from typing import Optional
 
 from fastapi import Depends, FastAPI, UploadFile, WebSocket, WebSocketDisconnect, HTTPException
 from conductor.local_admin import require_local_admin
+from conductor.local_model import LocalModel, browse_models, model_file
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -200,6 +201,7 @@ tokens = TokenStore(on_change=_persist_tokens)
 MEMORY_DIR = Path(os.getenv("ORCHESTRA_MEMORY_DIR", DATA_ROOT / "memory"))
 memory = MemoryStore(memory_dir=MEMORY_DIR)
 sessions = SessionStore(chats_dir=CHATS_DIR, token_store=tokens, memory_store=memory)
+local_model = LocalModel(DATA_ROOT / "local-model", lambda: sessions.assign_local_provider([]))
 
 KEY_ENV_NAMES = {
     "openai": "OPENAI_API_KEY",
@@ -290,7 +292,10 @@ async def lifespan(app: FastAPI):
     control.restore_subscription_backing()
     control.ensure_room()
     logger.info("Orchestra backend ready (sessions are created per client)")
-    yield
+    try:
+        yield
+    finally:
+        await local_model.stop()
 
 
 app = FastAPI(
@@ -344,8 +349,8 @@ async def get_agents():
             name=sessions.persona_overrides.get(agent_id, {}).get("display_name") or c.name,
             role=c.role, color=c.color,
             available=(bool(c.model.api_key) or agent_id in sessions.provider_overrides
-                       or agent_id in sessions.oauth_overrides),
-            custom_provider=agent_id in sessions.provider_overrides,
+                       or agent_id in sessions.oauth_overrides or agent_id in sessions.local_provider_overrides),
+            custom_provider=(agent_id in sessions.provider_overrides or agent_id in sessions.local_provider_overrides),
             oauth_provider=sessions.oauth_overrides.get(agent_id),
             avatar_url=sessions.persona_overrides.get(agent_id, {}).get("avatar_url"),
         )
@@ -947,6 +952,56 @@ async def set_provider_override(override: ProviderOverride):
 async def clear_provider_override(agent_id: str):
     existed = sessions.clear_provider_override(agent_id.lower())
     return {"status": "ok", "removed": existed}
+
+
+class LocalModelLoad(BaseModel):
+    path: str
+
+
+class LocalModelAssignment(BaseModel):
+    agents: list[str]
+
+
+def _local_model_status() -> dict:
+    return {**local_model.status(), "agents": list(sessions.local_provider_overrides)}
+
+
+@app.get("/local-model", dependencies=[Depends(require_local_admin)])
+async def get_local_model():
+    return _local_model_status()
+
+
+@app.get("/local-model/files", dependencies=[Depends(require_local_admin)])
+async def local_model_files(directory: str | None = None):
+    try:
+        return browse_models(directory)
+    except (ValueError, OSError, RuntimeError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@app.post("/local-model", status_code=202, dependencies=[Depends(require_local_admin)])
+async def load_local_model(body: LocalModelLoad):
+    try:
+        local_model.load(model_file(body.path))
+    except (ValueError, OSError, RuntimeError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    return _local_model_status()
+
+
+@app.put("/local-model/agents", dependencies=[Depends(require_local_admin)])
+async def assign_local_model(body: LocalModelAssignment):
+    ids = list(dict.fromkeys(_require_agent_id(agent_id) for agent_id in body.agents))
+    try:
+        sessions.assign_local_provider(ids, local_model.provider() if ids else None)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    return _local_model_status()
+
+
+@app.delete("/local-model", dependencies=[Depends(require_local_admin)])
+async def stop_local_model():
+    await local_model.stop()
+    return _local_model_status()
 
 
 @app.get("/memory")

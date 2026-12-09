@@ -10,6 +10,7 @@ type SeatModel = {
   model_name: string
   default_model: string
   subscription?: string | null
+  managed_local?: boolean
 }
 
 const suggestedModels: Record<string, string[]> = {
@@ -95,7 +96,7 @@ export default function ModelPicker({ onChanged }: { onChanged: () => void }) {
             <select
               className="theme-input mt-1 w-full"
               value={custom ? 'custom' : seat.model_name === seat.default_model ? 'default' : 'current'}
-              disabled={busy}
+              disabled={busy || seat.managed_local}
               onChange={event => {
                 const option = event.target.value
                 setCustom(option === 'custom')
@@ -112,7 +113,8 @@ export default function ModelPicker({ onChanged }: { onChanged: () => void }) {
               <option value="custom">Enter a model ID…</option>
             </select>
           </label>
-          {custom && (
+          {seat.managed_local && <p className="text-xs">Change this model under API Settings → Local model.</p>}
+          {custom && !seat.managed_local && (
             <form className="flex items-end gap-2" onSubmit={event => { event.preventDefault(); void saveModel(value.trim()) }}>
               <label className="block min-w-0 flex-1 text-xs">
                 Model ID

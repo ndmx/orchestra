@@ -40,6 +40,16 @@ uv run orchestra-app
 
 Keys, chats, and memory live in the platform Orchestra app-data folder.
 
+### Run a GGUF model on your computer
+
+Open **API Settings → Local model**, browse to a GGUF file, and choose
+**Load local model**. The first load downloads the verified llama.cpp runtime
+for your platform. Orchestra runs inference on the CPU, manages the runtime,
+and keeps the model file in its original location. Assign the loaded model
+to one or more agents. Choose **Unload model** to stop the runtime and
+restore those agents' prior provider settings. The runtime also stops when
+Orchestra quits.
+
 ## 1. What we're building
 
 Orchestra is a talk show you can sit in. Five hosts hold a real, unscripted

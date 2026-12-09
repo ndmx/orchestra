@@ -10,6 +10,7 @@ import {
 import { useTheme } from '@/contexts/ThemeContext'
 import { resolveAgentAvatar, isRemoteAvatar } from '@/lib/agentAvatar'
 import { apiUrl } from '@/lib/api'
+import LocalModelSettings from '@/components/LocalModelSettings'
 import ControlPanel from '@/components/ControlPanel'
 
 /** Subscription OAuth providers supported by the backend */
@@ -1062,9 +1063,14 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
           <div className="p-6 space-y-6">
             <nav aria-label="Provider settings sections" className="flex flex-wrap gap-2">
               <a href="#provider-api-keys" className="btn-secondary px-3 py-2 text-xs">API keys</a>
+              <a href="#local-model-settings" className="btn-secondary px-3 py-2 text-xs">Local model</a>
               <a href="#provider-sign-in" className="btn-secondary px-3 py-2 text-xs">Subscription sign-in</a>
               <a href="#provider-agent-backing" className="btn-secondary px-3 py-2 text-xs">Agent backing</a>
             </nav>
+            <LocalModelSettings agents={personas} onChanged={() => {
+              void fetchAgents()
+              onAgentsChanged?.()
+            }} />
             <ControlPanel />
             {/* Info box */}
             <div id="provider-api-keys" className="theme-card p-4 border-l-4" style={{ borderLeftColor: 'var(--theme-accent)' }}>

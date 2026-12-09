@@ -76,7 +76,8 @@ class Session:
                  persona_overrides: Optional[dict] = None,
                  oauth_overrides: Optional[dict] = None,
                  token_store=None, memory_store: Optional[MemoryStore] = None,
-                 room_id: str = "home", model_overrides: Optional[dict] = None):
+                 room_id: str = "home", model_overrides: Optional[dict] = None,
+                 local_provider_overrides: Optional[dict] = None):
         self.id = session_id
         self.action = action
         self.keystore = keystore
@@ -91,6 +92,7 @@ class Session:
         # agent_id -> {"base_url", "model_name", "api_key"}: run this persona on
         # a user-chosen OpenAI-compatible endpoint instead of the default provider
         self.provider_overrides = dict(provider_overrides or {})
+        self.local_provider_overrides = dict(local_provider_overrides or {})
         # agent_id -> {"display_name": ...}: user-chosen persona names
         self.persona_overrides = dict(persona_overrides or {})
         # agent_id -> "xai"|"openai": run this persona on a subscription OAuth login
@@ -120,13 +122,15 @@ class Session:
                     configs[agent_id] = dc_replace(configs[agent_id],
                                                    name=p["display_name"])
             for agent_id, config in configs.items():
-                configs[agent_id] = dc_replace(config, model=resolve_model(
+                local = self.local_provider_overrides.get(agent_id)
+                model = resolve_model(
                     config.model,
-                    self.provider_overrides.get(agent_id),
-                    self.oauth_overrides.get(agent_id),
+                    local or self.provider_overrides.get(agent_id),
+                    None if local else self.oauth_overrides.get(agent_id),
                     self.token_store,
-                    self.model_overrides.get(agent_id),
-                ))
+                    None if local else self.model_overrides.get(agent_id),
+                )
+                configs[agent_id] = dc_replace(config, model=model)
             briefs = {aid: self.memory.brief_for(aid) for aid in configs}
             overlays = {aid: self.memory.persona_overlay_for(aid) for aid in configs}
             self._orchestrator = Orchestrator(
@@ -282,6 +286,7 @@ class SessionStore:
         # propagates to existing sessions (rebuilding idle ones).
         self.default_keystore = default_keystore or KeyStore()
         self.provider_overrides: dict = {}
+        self.local_provider_overrides: dict = {}
         # agent_id -> {"display_name": str | None, "avatar_url": str | None}
         self.persona_overrides: dict = {}
         # agent_id -> "xai" | "openai": persona runs on a subscription OAuth login
@@ -301,7 +306,8 @@ class SessionStore:
                           oauth_overrides=self.oauth_overrides,
                           token_store=self.token_store,
                           memory_store=self.memory_store, room_id=self.room_id,
-                          model_overrides=self.model_overrides)
+                          model_overrides=self.model_overrides,
+                          local_provider_overrides=self.local_provider_overrides)
         self._sessions[session_id] = session
         self._evict_if_needed()
         logger.info(f"Session created: {session_id} scenario={scenario} "
@@ -370,6 +376,17 @@ class SessionStore:
             if session.started:
                 session.rebuild()
         return slot
+
+    def assign_local_provider(self, agent_ids: list[str], provider: dict | None = None) -> None:
+        previous = self.local_provider_overrides
+        assignments = {agent_id: provider for agent_id in agent_ids}
+        if previous == assignments:
+            return
+        self.local_provider_overrides = assignments
+        for session in self._sessions.values():
+            session.local_provider_overrides = dict(assignments)
+            if session.started:
+                session.rebuild()
 
     def set_provider_override(self, agent_id: str, base_url: str,
                               model_name: str, api_key: str = "") -> None:

@@ -464,15 +464,17 @@ def seat_catalog() -> list[dict]:
     rows = []
     for agent_id in BUILTIN_SEATS:
         cfg = configs[agent_id]
-        subscription = store.oauth_overrides.get(agent_id)
-        default = resolve_model(cfg.model, store.provider_overrides.get(agent_id),
+        local = store.local_provider_overrides.get(agent_id)
+        subscription = None if local else store.oauth_overrides.get(agent_id)
+        default = resolve_model(cfg.model, local or store.provider_overrides.get(agent_id),
                                 subscription, store.token_store)
-        chosen = store.model_overrides.get(agent_id) or {}
+        chosen = {} if local else store.model_overrides.get(agent_id) or {}
         rows.append({
             "id": agent_id,
             "name": (store.persona_overrides.get(agent_id) or {}).get("display_name") or cfg.name,
             "role": cfg.role,
-            "provider": subscription or default.provider,
+            "provider": "Local GGUF" if local else subscription or default.provider,
+            "managed_local": bool(local),
             "subscription": subscription,
             "model_name": chosen.get("model_name") or default.model_name,
             "default_model": default.model_name,

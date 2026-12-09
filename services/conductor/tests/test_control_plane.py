@@ -210,3 +210,19 @@ def test_desktop_key_management_requires_local_origin_and_updates_sessions(monke
         assert client.delete("/api-keys").status_code == 200
         assert "OPENAI_API_KEY" not in session.keystore.known_names()
         assert main.KEYS_FILE.read_text() == "{}"
+
+def test_local_model_browser_and_validation_are_host_only(tmp_path):
+    (tmp_path / "checkpoints").mkdir()
+    invalid = tmp_path / "invalid.gguf"
+    invalid.write_bytes(b"not a model")
+    (tmp_path / "other.txt").touch()
+    with TestClient(main.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
+        url = "/local-model/files"
+        params = {"directory": str(tmp_path)}
+        assert client.get(url, params=params, headers={"Origin": "https://example.test"}).status_code == 403
+        response = client.get(url, params=params)
+        assert [row["name"] for row in response.json()["models"]] == ["invalid.gguf"]
+        assert [row["name"] for row in response.json()["folders"]] == ["checkpoints"]
+        assert client.post("/local-model", json={"path": str(invalid)}).status_code == 400
+        assert client.put("/local-model/agents", json={"agents": ["alex"]}).status_code == 409
+        assert client.get("/local-model").json()["phase"] == "idle"
