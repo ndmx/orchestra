@@ -39,6 +39,11 @@ def smoke(binary: Path) -> None:
                         raise
                     time.sleep(0.5)
             assert health["ui"], health
+            tag = os.getenv("GITHUB_REF_NAME", "")
+            if tag.startswith("orchestra-v"):
+                with urlopen(f"{url}/settings", timeout=5) as response:
+                    version = json.load(response)["app_version"]
+                assert f"orchestra-v{version}" == tag, (version, tag)
             with urlopen(url, timeout=5) as response:
                 assert b"<title>Orchestra" in response.read()
             with connect(f"ws://127.0.0.1:{port}/ws/chat") as websocket:

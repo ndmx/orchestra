@@ -8,7 +8,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-APP_VERSION = "0.1.1"
+APP_VERSION = "0.1.2"
 RELEASE_REPO = "ndmx/orchestra"
 RELEASES_API = f"https://api.github.com/repos/{RELEASE_REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{RELEASE_REPO}/releases/latest"

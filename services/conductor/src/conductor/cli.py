@@ -15,6 +15,8 @@ from pathlib import Path
 
 import httpx
 
+from conductor.launch import add_launch_arguments, run
+
 DEFAULT_URL = os.getenv("ORCHESTRA_URL", "http://127.0.0.1:8000")
 JOIN_PATH = Path(os.getenv("ORCHESTRA_JOIN_FILE", Path.home() / ".orchestra-join.json"))
 
@@ -225,13 +227,11 @@ def cmd_serve(_http: httpx.Client, args: argparse.Namespace) -> None:
 
 
 def cmd_launch(_http: httpx.Client, args: argparse.Namespace) -> None:
-    """Product entry: local conductor + UI + default browser."""
-    from conductor.launch import run
     run(
-        host=args.host or os.getenv("ORCHESTRA_BIND", "127.0.0.1"),
-        port=int(args.port or os.getenv("ORCHESTRA_PORT", "8000")),
-        open_browser_tab=not args.no_browser,
-        ui_dir=Path(args.ui).expanduser() if args.ui else None,
+        host=args.host,
+        port=args.port,
+        ui_dir=args.ui_dir,
+        interface=args.interface,
     )
 
 
@@ -292,12 +292,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     launch = sub.add_parser(
         "launch",
-        help="Run Orchestra locally and open it in your default browser",
+        help="Run Orchestra locally in its own window",
     )
-    launch.add_argument("--host", help="Bind address")
-    launch.add_argument("--port", type=int)
-    launch.add_argument("--ui", help="Path to static UI folder containing index.html")
-    launch.add_argument("--no-browser", action="store_true")
+    add_launch_arguments(launch)
     launch.set_defaults(func=cmd_launch)
 
     mcp = sub.add_parser("mcp", help="Speak MCP on stdin/stdout so another agent can drive this app")

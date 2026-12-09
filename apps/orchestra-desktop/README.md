@@ -1,6 +1,14 @@
 # Orchestra desktop
 
-Local Orchestra app: starts the conductor, serves the show UI, opens your default browser. Bring your own API keys.
+Orchestra starts the local conductor and opens the stage in its own window.
+The window uses an installed copy of Chrome, Chromium, or Edge with a separate
+profile. If a dedicated window cannot open, Orchestra opens your default browser.
+
+For an ordinary browser tab, run the packaged app with `--browser`. Use
+`--no-browser` to start only the server. Both window and browser modes can
+connect to the same running Orchestra. Closing the window keeps the conductor
+available for guests and CLI clients. Use Ctrl+C in the launch terminal to
+stop a conductor started there.
 
 ## Develop
 
@@ -10,11 +18,14 @@ From the Orchestra repo root:
 # Build the static UI once
 ./apps/orchestra-desktop/scripts/build_ui.sh
 
-# Launch (opens browser)
+# Launch in an Orchestra window
 uv sync --all-packages
 uv run orchestra launch
 # or
 uv run orchestra-app
+
+# Launch in the default browser
+uv run orchestra-app --browser
 ```
 
 Data (keys, chats, memory) lives in the platform app-data folder:

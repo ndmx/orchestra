@@ -76,10 +76,12 @@ export default function StageRecorder({ localStream }: { localStream: MediaStrea
     let writer: FileSystemWritableFileStream | null = null
 
     try {
-      display = await navigator.mediaDevices.getDisplayMedia({
+      const options: DisplayMediaStreamOptions & { preferCurrentTab: boolean } = {
         video: { frameRate: { ideal: 30, max: 30 } },
         audio: true,
-      })
+        preferCurrentTab: true,
+      }
+      display = await navigator.mediaDevices.getDisplayMedia(options)
       if (!mounted.current) return
       const tabAudio = display.getAudioTracks()
       let mic = includeMic ? localStream?.getAudioTracks().find(track => track.readyState === 'live' && track.enabled) : undefined
@@ -219,7 +221,7 @@ export default function StageRecorder({ localStream }: { localStream: MediaStrea
         className="btn-secondary flex items-center gap-1.5 px-3 py-1.5 text-xs"
         disabled={busy}
         onClick={recording ? stop : start}
-        title={recording ? undefined : 'Choose the Orchestra tab and enable tab audio in the browser capture dialog'}
+        title={recording ? undefined : 'Choose Orchestra and include its audio in the sharing dialog'}
       >
         {recording ? <Square className="h-3.5 w-3.5 fill-red-400 text-red-400" /> : <Circle className="h-3.5 w-3.5 text-red-400" />}
         {recording ? 'Stop & save' : busy ? 'Starting…' : 'Record'}

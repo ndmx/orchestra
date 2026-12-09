@@ -1,7 +1,7 @@
 [project]
 name = "orchestra-desktop"
 version = "0.1.0"
-description = "Orchestra local app: start conductor, serve UI, open your browser"
+description = "Orchestra local app with a dedicated desktop window"
 requires-python = ">=3.10"
 dependencies = [
     "orchestra-core",

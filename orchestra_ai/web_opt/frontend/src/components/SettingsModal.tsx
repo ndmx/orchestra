@@ -122,7 +122,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
   const [providerSuccess, setProviderSuccess] = useState<string | null>(null)
 
   const [updatesAutomatic, setUpdatesAutomatic] = useState(false)
-  const [appVersion, setAppVersion] = useState('0.1.1')
+  const [appVersion, setAppVersion] = useState<string | null>(null)
   const [updatesBusy, setUpdatesBusy] = useState(false)
   const [updatesMessage, setUpdatesMessage] = useState<string | null>(null)
   const [updatesError, setUpdatesError] = useState<string | null>(null)
@@ -1878,7 +1878,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
                 <div>
                   <h3 className="text-sm font-semibold text-[var(--theme-text)]">Updates</h3>
                   <p className="text-xs text-[var(--theme-text-dim)] mt-1">
-                    Current version <span className="font-mono">v{appVersion}</span>. Checks GitHub
+                    {appVersion && <>Current version <span className="font-mono">v{appVersion}</span>. </>}Checks GitHub
                     Releases. Automatic mode only notifies — you still confirm install.
                   </p>
                 </div>

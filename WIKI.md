@@ -10,10 +10,14 @@ file changes with it.
 
 ## 0. Local product app
 
-Orchestra opens the stage in your browser. You can explore the interface and
-use the room controls without a provider. Open **API Settings** when you want
-to connect a provider and start an AI conversation. Manage saved API keys and
-quit the desktop server from the browser on the host computer.
+Orchestra opens the stage in its own window using installed Chrome, Chromium,
+or Edge with a separate profile. Use `--browser` for an ordinary browser tab
+or `--no-browser` to start just the server. If the dedicated window cannot
+open, Orchestra opens your default browser.
+
+You can explore the interface and use the room controls without a provider.
+Open **API Settings** when you want to connect a provider and start an AI
+conversation.
 
 Download the binary for your OS and processor from
 [GitHub Releases](https://github.com/ndmx/orchestra/releases/latest).
@@ -26,8 +30,8 @@ Download the binary for your OS and processor from
 
 On Linux and macOS, run `chmod +x` on the downloaded binary before launching it.
 The release's `install.sh` and `install.ps1` scripts select the binary for your
-machine and install it under your user account. The release artifacts are
-standalone binaries. The workflow builds and smoke-tests them on native runners
+machine and install it under your user account. The binaries include the local
+server and stage UI. The workflow builds and smoke-tests them on native runners
 before publishing a tag.
 
 To run from source with Python, uv, and Node.js available:
@@ -42,8 +46,8 @@ Keys, chats, and memory live in the platform Orchestra app-data folder.
 
 ### Record the stage
 
-In Chrome, click **Record** on the stage toolbar and choose the Orchestra tab
-in Chrome’s sharing dialog. Share tab audio to include sound from the room.
+Click **Record** on the stage toolbar and choose Orchestra in the sharing
+dialog. Share its audio to include sound from the room.
 Check **Include mic** before recording to capture your microphone. Click
 **Stop & save** to download the recording to your computer. On Chrome, choose
 **Save directly to file** before recording to write chunks to a selected file
