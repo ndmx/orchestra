@@ -12,6 +12,7 @@ import type { AgentInfo } from '@/components/SettingsModal'
 import type { StageCard } from '@/components/stage/StageView'
 import { useLiveMic } from '@/hooks/useLiveMic'
 import { useAgentVoices } from '@/hooks/useAgentVoices'
+import WorkspaceEditor, { useWorkspace } from '@/components/WorkspaceEditor'
 import StageView from '@/components/stage/StageView'
 import StageMedia from '@/components/stage/StageMedia'
 import StageRecorder from '@/components/stage/StageRecorder'
@@ -63,6 +64,7 @@ const AGENTS = [
 ]
 
 export default function Home() {
+  const workspace = useWorkspace()
   const { theme, setTheme, themes } = useTheme()
   const [messages, setMessages] = useState<Message[]>([])
   const [stageCard, setStageCard] = useState<StageCard | null>(null)
@@ -616,77 +618,129 @@ export default function Home() {
             </div>
             
             <div className="flex items-center gap-2 sm:gap-3 flex-wrap justify-end">
-              {/* View toggle: Stage (default) | Classic */}
-              <div className="stage-view-toggle" role="group" aria-label="View mode">
-                <button
-                  type="button"
-                  data-active={isStage}
-                  onClick={() => setViewMode('stage')}
-                  title="Watch the show"
-                  className="flex items-center gap-1.5"
-                >
-                  <Radio className="w-3.5 h-3.5" />
-                  Show
-                </button>
-                <button
-                  type="button"
-                  data-active={!isStage}
-                  onClick={() => setViewMode('classic')}
-                  title="Read the transcript"
-                  className="flex items-center gap-1.5"
-                >
-                  <ScrollText className="w-3.5 h-3.5" />
-                  Transcript
-                </button>
-              </div>
-              {/* Look switcher — relocated from the old floating carousel */}
-              <div className="stage-view-toggle" role="group" aria-label="Look">
-                {themes.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    data-active={theme === t.id}
-                    onClick={() => setTheme(t.id)}
-                    title={t.description}
-                    className="flex items-center gap-1.5"
-                  >
-                    <span aria-hidden>{t.icon}</span>
-                    {t.name}
-                  </button>
-                ))}
-              </div>
-              <ModeSelector
-                mode={scenarioMode}
-                onChange={handleModeChange}
-                disabled={isProcessing}
-                theme={theme}
-              />
-              <SpeakerPicker
-                agents={agentInfos}
-                selectedIds={effectiveSelection}
-                onToggle={handleSpeakerToggle}
-                onCount={handleSpeakerCount}
-                onModelsChanged={fetchAgents}
-                onOpenSettings={() => setShowSettings(true)}
-                disabled={isProcessing}
-                saving={castSaving}
-                error={castError}
-                singleSpeaker={scenarioMode === 'chat_1on1'}
-                theme={theme}
-              />
-              <label className="flex items-center gap-1 text-xs">
-                Reply
-                <select className="theme-input px-2 py-1 text-xs" value={replyMode} onChange={event => setReplyMode(event.target.value === 'single' ? 'single' : 'panel')}>
-                  <option value="panel">Full panel</option>
-                  <option value="single">One agent</option>
-                </select>
-              </label>
-              {replyMode === 'single' && (
-                <label className="flex items-center gap-1 text-xs" title="Starts one extra model request on a partial voice turn">
-                  <input type="checkbox" checked={draftAhead} onChange={event => setDraftAhead(event.target.checked)} />
-                  Draft ahead
-                </label>
-              )}
+              {workspace.layout.order.map(control => (
+                <div key={control} className={
+                  workspace.layout.hidden.includes(control) &&
+                  !(control === 'mic' && liveMic.phase !== 'off') &&
+                  !(control === 'voices' && voices.enabled) ? 'hidden' : 'contents'
+                }>
+                  {{
+                    view: (
+                      <div className="stage-view-toggle" role="group" aria-label="View mode">
+                        <button
+                          type="button"
+                          data-active={isStage}
+                          onClick={() => setViewMode('stage')}
+                          title="Watch the show"
+                          className="flex items-center gap-1.5"
+                        >
+                          <Radio className="w-3.5 h-3.5" />
+                          Show
+                        </button>
+                        <button
+                          type="button"
+                          data-active={!isStage}
+                          onClick={() => setViewMode('classic')}
+                          title="Read the transcript"
+                          className="flex items-center gap-1.5"
+                        >
+                          <ScrollText className="w-3.5 h-3.5" />
+                          Transcript
+                        </button>
+                      </div>
+                    ),
+                    look: (
+                      <div className="stage-view-toggle" role="group" aria-label="Look">
+                        {themes.map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            data-active={theme === t.id}
+                            onClick={() => setTheme(t.id)}
+                            title={t.description}
+                            className="flex items-center gap-1.5"
+                          >
+                            <span aria-hidden>{t.icon}</span>
+                            {t.name}
+                          </button>
+                        ))}
+                      </div>
+                    ),
+                    scenario: (
+                      <ModeSelector
+                        mode={scenarioMode}
+                        onChange={handleModeChange}
+                        disabled={isProcessing}
+                        theme={theme}
+                      />
+                    ),
+                    cast: (
+                      <SpeakerPicker
+                        agents={agentInfos}
+                        selectedIds={effectiveSelection}
+                        onToggle={handleSpeakerToggle}
+                        onCount={handleSpeakerCount}
+                        onModelsChanged={fetchAgents}
+                        onOpenSettings={() => setShowSettings(true)}
+                        disabled={isProcessing}
+                        saving={castSaving}
+                        error={castError}
+                        singleSpeaker={scenarioMode === 'chat_1on1'}
+                        theme={theme}
+                      />
+                    ),
+                    replies: (
+                      <>
+                        <label className="flex items-center gap-1 text-xs">
+                          Reply
+                          <select className="theme-input px-2 py-1 text-xs" value={replyMode} onChange={event => setReplyMode(event.target.value === 'single' ? 'single' : 'panel')}>
+                            <option value="panel">Full panel</option>
+                            <option value="single">One agent</option>
+                          </select>
+                        </label>
+                        {replyMode === 'single' && (
+                          <label className="flex items-center gap-1 text-xs" title="Starts one extra model request on a partial voice turn">
+                            <input type="checkbox" checked={draftAhead} onChange={event => setDraftAhead(event.target.checked)} />
+                            Draft ahead
+                          </label>
+                        )}
+                      </>
+                    ),
+                    images: <StageMedia onShow={setStageCard} suggestion={stageCard?.image_prompt} />,
+                    record: <StageRecorder localStream={call.localStream} />,
+                    voices: (
+                      <>
+                        <button
+                          type="button"
+                          className="btn-secondary px-3 py-1.5 text-xs"
+                          aria-pressed={voices.enabled}
+                          onClick={voices.toggle}
+                          title="AI-generated voices. Uses your OpenAI API key."
+                        >
+                          Agent voices {voices.enabled ? 'on' : 'off'}
+                        </button>
+                        {voices.enabled && <span role="status" className="text-xs">AI voices{voices.speaking ? ' · speaking' : ''}</span>}
+                      </>
+                    ),
+                    mic: (
+                      <button
+                        type="button"
+                        className="btn-secondary px-3 py-1.5 text-xs"
+                        aria-pressed={liveMic.phase !== 'off'}
+                        onClick={() => {
+                          if (liveMic.phase !== 'off') {
+                            setPendingVoiceTurn('')
+                          }
+                          void liveMic.toggle()
+                        }}
+                        title="Stream your microphone to OpenAI for transcription"
+                      >
+                        Live Mic {liveMic.phase === 'off' ? 'off' : 'on'}
+                      </button>
+                    ),
+                  }[control]}
+                </div>
+              ))}
               {isProcessing && (
                 <button type="button" className="btn-secondary px-3 py-1.5 text-xs" onClick={() => {
                   muteInterruptedReply.current = true
@@ -694,32 +748,7 @@ export default function Home() {
                   sendRaw({ type: 'interrupt' })
                 }}>Interrupt</button>
               )}
-              <StageMedia onShow={setStageCard} suggestion={stageCard?.image_prompt} />
-              <StageRecorder localStream={call.localStream} />
-              <button
-                type="button"
-                className="btn-secondary px-3 py-1.5 text-xs"
-                aria-pressed={voices.enabled}
-                onClick={voices.toggle}
-                title="AI-generated voices. Uses your OpenAI API key."
-              >
-                Agent voices {voices.enabled ? 'on' : 'off'}
-              </button>
-              {voices.enabled && <span role="status" className="text-xs">AI voices{voices.speaking ? ' · speaking' : ''}</span>}
-              <button
-                type="button"
-                className="btn-secondary px-3 py-1.5 text-xs"
-                aria-pressed={liveMic.phase !== 'off'}
-                onClick={() => {
-                  if (liveMic.phase !== 'off') {
-                    setPendingVoiceTurn('')
-                  }
-                  void liveMic.toggle()
-                }}
-                title="Stream your microphone to OpenAI for transcription"
-              >
-                Live Mic {liveMic.phase === 'off' ? 'off' : 'on'}
-              </button>
+              {workspace.available && <WorkspaceEditor layout={workspace.layout} onApply={workspace.setLayout} />}
               <ConnectionStatus isConnected={isConnected} theme={theme} />
               {messages.length > 0 && (
                 <button

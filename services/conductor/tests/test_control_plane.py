@@ -380,3 +380,51 @@ def test_stage_image_upload_and_broadcast(monkeypatch, tmp_path):
             assert card["image"] == asset
             assert card["focus"] == "center"
             assert client.delete("/stage/card").status_code == 200
+
+
+def test_workspace_local_validation_persistence_and_mcp(monkeypatch, tmp_path):
+    from conductor.workspace import CONTROLS
+
+    path = tmp_path / "workspace.json"
+    monkeypatch.setattr(main, "WORKSPACE_FILE", path)
+    layout = {"order": list(reversed(CONTROLS)), "hidden": ["cast"]}
+    with TestClient(main.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
+        assert client.get("/workspace").json()["order"] == list(CONTROLS)
+        assert client.put("/workspace", json=layout, headers={"Origin": "https://example.com"}).status_code == 403
+        assert client.put("/workspace", json={**layout, "hidden": ["record"]}).status_code == 422
+        assert client.put("/workspace", json={**layout, "order": ["cast"]}).status_code == 422
+        result = _handle(client, {
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "orchestra_workspace_apply", "arguments": layout},
+        })
+        assert not result["result"].get("isError")
+        assert client.get("/workspace").json() == layout
+        assert main.read_workspace(path).model_dump() == layout
+
+
+def test_workspace_model_preview_requires_explicit_apply(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from conductor.workspace import Workspace
+
+    path = tmp_path / "workspace.json"
+    monkeypatch.setattr(main, "WORKSPACE_FILE", path)
+    initial = Workspace()
+    proposal = Workspace(hidden=["cast"])
+
+    async def generate(prompt, messages):
+        assert "move the controls" in messages[0]["content"]
+        assert "Only toolbar order and visibility" in prompt
+        return proposal.model_dump_json()
+
+    agent = SimpleNamespace(provider=SimpleNamespace(generate=generate))
+    engine = SimpleNamespace(agents={"host": agent}, single_speaker=lambda: "host")
+    with TestClient(main.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
+        monkeypatch.setattr(main.sessions, "get", lambda _: SimpleNamespace(
+            orchestrator=SimpleNamespace(engine=engine),
+        ))
+        result = client.post("/workspace/propose", json={
+            "instruction": "move the controls", "workspace": initial.model_dump(),
+        })
+        assert result.status_code == 200
+        assert result.json() == proposal.model_dump()
+        assert not path.exists()

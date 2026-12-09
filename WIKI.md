@@ -387,3 +387,28 @@ season memory, and self-tuning personas are **done**. Remaining on the build lis
 A harness good enough that dropping any frontier model into a persona slot makes
 it *shine* — fast, in character, remembered, and evolving — inside a show that
 feels alive rather than transactional.
+
+### Customize the local workspace
+
+Open **Customize my workspace** to move toolbar controls, hide unused groups, or
+describe a change to the configured panel model. Review the preview and select
+**Apply layout** to save it. **Undo apply** restores the previous layout during
+that visit. **Preview default** prepares the original layout for you to apply.
+The toolbar is stored on the host machine and does not change a guest's layout.
+
+With Orchestra running, terminal agents can use the installed app binary as follows.
+
+```sh
+orchestra workspace show
+orchestra workspace apply '{"hidden":["cast","look"]}'
+orchestra workspace reset
+```
+
+Use the order returned by `show` when preserving or changing an existing custom
+order. Omitted fields use their defaults. Reload the app to pick up external
+changes, or switch back to the app window with the editor closed.
+
+Local MCP clients can register `orchestra mcp` as a stdio server and use
+`orchestra_workspace_get` and `orchestra_workspace_apply`. Use the installed
+binary's absolute path if it is outside the client's PATH. The same MCP server
+also exposes existing room, cast, transcript, and model tools.

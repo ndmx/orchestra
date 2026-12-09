@@ -41,6 +41,7 @@ from typing import Optional
 
 from fastapi import Depends, FastAPI, UploadFile, WebSocket, WebSocketDisconnect, HTTPException
 from conductor.local_admin import require_local_admin
+from conductor.workspace import Workspace, read_workspace, write_workspace
 from conductor.live_mic import relay_microphone
 from conductor.stage_media import ASSET_NAME, FOCUS_REGIONS, IMAGE_TYPES, MAX_IMAGE_BYTES, list_images, save_image
 from conductor.local_model import LocalModel, browse_models, model_file
@@ -1175,6 +1176,55 @@ class AgentSpeech(BaseModel):
     agent: str = Field(max_length=80)
     text: str = Field(min_length=1, max_length=4000)
     share: bool = False
+
+
+WORKSPACE_FILE = DATA_ROOT / "workspace.json"
+
+
+@app.get("/workspace", dependencies=[Depends(require_local_admin)])
+def get_workspace():
+    return read_workspace(WORKSPACE_FILE)
+
+
+@app.put("/workspace", dependencies=[Depends(require_local_admin)])
+def set_workspace(workspace: Workspace):
+    write_workspace(WORKSPACE_FILE, workspace)
+    return workspace
+
+
+class WorkspaceRequest(BaseModel):
+    instruction: str = Field(min_length=1, max_length=1000)
+    workspace: Workspace
+
+
+@app.post("/workspace/propose", dependencies=[Depends(require_local_admin)])
+async def propose_workspace(body: WorkspaceRequest) -> Workspace:
+    session = sessions.get(control.ensure_room().session_id)
+    try:
+        engine = session.orchestrator.engine
+        agent = engine.agents[engine.single_speaker()]
+    except (AttributeError, KeyError, StopIteration, ValueError) as error:
+        raise HTTPException(status_code=409, detail="Connect a model to describe workspace changes, or use the manual controls.") from error
+    schema = json.dumps(Workspace.model_json_schema())
+    prompt = (
+        "Translate the user's toolbar request to a workspace layout. Return only a JSON object "
+        "matching the schema. Preserve settings the user did not ask to change. Order is the visual "
+        "left-to-right order. Hidden controls can be shown again. Never remove controls from order. "
+        "Recording must stay visible. Only toolbar order and visibility are supported. If the request has no supported changes, "
+        "return the current layout. Schema: " + schema
+    )
+    try:
+        raw = await asyncio.wait_for(agent.provider.generate(prompt, [{
+            "role": "user",
+            "content": json.dumps({"current": body.workspace.model_dump(), "request": body.instruction}),
+        }]), timeout=20)
+        candidate = raw.strip()
+        if candidate.startswith("```") and candidate.endswith("```"):
+            candidate = candidate.partition("\n")[2][:-3].strip()
+        return Workspace.model_validate_json(candidate)
+    except Exception as error:
+        logger.info("Workspace proposal failed: %s", type(error).__name__)
+        raise HTTPException(status_code=502, detail="The model did not return a valid workspace. Try a shorter instruction or use the manual controls.") from error
 
 
 def _draft_text(text: str) -> str:

@@ -74,6 +74,21 @@ def _resolve_seat(room: dict, name_or_id: str) -> dict:
     raise SystemExit(1)
 
 
+def cmd_workspace(http: httpx.Client, args: argparse.Namespace) -> None:
+    if args.action == "apply":
+        try:
+            payload = json.loads(args.layout)
+        except json.JSONDecodeError as error:
+            raise SystemExit(f"Invalid workspace JSON: {error.msg}") from error
+        response = http.put("/workspace", json=payload)
+    elif args.action == "reset":
+        response = http.put("/workspace", json={})
+    else:
+        response = http.get("/workspace")
+    _die(response)
+    _print(response.json())
+
+
 def cmd_settings(http: httpx.Client, args: argparse.Namespace) -> None:
     if args.memory:
         response = http.put("/settings", json={"memory_dir": args.memory})
@@ -224,6 +239,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="orchestra", description="Drive an Orchestra conductor")
     parser.add_argument("--url", default=DEFAULT_URL, help="Conductor address (default %(default)s)")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    workspace = sub.add_parser("workspace", help="Inspect or change the local toolbar layout")
+    workspace_commands = workspace.add_subparsers(dest="action", required=True)
+    workspace_commands.add_parser("show", help="Print the saved layout as JSON")
+    apply_workspace = workspace_commands.add_parser("apply", help="Save a layout from JSON")
+    apply_workspace.add_argument("layout", help="JSON object containing order and hidden controls")
+    workspace_commands.add_parser("reset", help="Restore the default layout")
+    workspace.set_defaults(func=cmd_workspace)
 
     settings = sub.add_parser("settings", help="Show or change the room, models, and memory folder")
     settings.add_argument("--scenario", choices=["podcast_panel", "blind_panel", "chat_1on1"])
