@@ -7,7 +7,7 @@ cd "$ROOT"
 
 "$ROOT/apps/orchestra-desktop/scripts/build_ui.sh"
 
-uv sync --all-packages
+uv sync --locked --all-packages
 uv pip install pyinstaller
 
 uv run pyinstaller \

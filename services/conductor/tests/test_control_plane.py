@@ -182,3 +182,24 @@ def test_mcp_tool_reads_settings():
             "params": {"name": "orchestra_settings_get", "arguments": {}},
         })
         assert "room_code" in reply["result"]["content"][0]["text"]
+
+
+def test_desktop_key_management_requires_local_origin_and_updates_sessions(monkeypatch, tmp_path):
+    from orchestra_core.session.store import SessionStore
+
+    monkeypatch.setattr(main, "KEYS_FILE", tmp_path / "keys.json")
+    monkeypatch.setattr(main, "sessions", SessionStore(chats_dir=tmp_path / "chats"))
+    session = main.sessions.get_or_create()
+    payload = {"openai": "test-key"}
+
+    with TestClient(main.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
+        foreign = {"Origin": "https://example.test"}
+        assert client.post("/api-keys", json=payload, headers=foreign).status_code == 403
+        assert client.delete("/api-keys", headers=foreign).status_code == 403
+        assert client.post("/updates/quit", headers=foreign).status_code == 403
+        assert client.post("/api-keys", json=payload, headers={"Origin": "http://127.0.0.1"}).status_code == 200
+        assert session.keystore.get("OPENAI_API_KEY") == "test-key"
+        assert client.get("/api-keys/status").json()["openai"] is True
+        assert client.delete("/api-keys").status_code == 200
+        assert "OPENAI_API_KEY" not in session.keystore.known_names()
+        assert main.KEYS_FILE.read_text() == "{}"

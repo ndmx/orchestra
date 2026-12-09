@@ -11,7 +11,6 @@ from typing import Any
 APP_VERSION = "0.1.1"
 RELEASE_REPO = "ndmx/orchestra"
 RELEASES_API = f"https://api.github.com/repos/{RELEASE_REPO}/releases/latest"
-INSTALL_URL = "https://nativesystems.co/install/orchestra.sh"
 RELEASES_PAGE = f"https://github.com/{RELEASE_REPO}/releases/latest"
 
 
@@ -57,6 +56,5 @@ def check_for_update(timeout: float = 8.0) -> dict[str, Any]:
         "latest_version": re.sub(r"^[^0-9]*", "", tag) or tag,
         "update_available": is_newer(tag, APP_VERSION),
         "release_url": str(data.get("html_url") or RELEASES_PAGE),
-        "install_command": f"curl -fsSL {INSTALL_URL} | bash",
         "notes": (data.get("body") or "")[:2000],
     }

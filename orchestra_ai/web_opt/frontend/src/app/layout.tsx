@@ -1,7 +1,6 @@
 import type { Metadata } from 'next'
 import './globals.css'
 import { ThemeProvider } from '@/contexts/ThemeContext'
-import { ApiKeysProvider } from '@/contexts/ApiKeysContext'
 
 export const metadata: Metadata = {
   title: 'Orchestra — Live',
@@ -27,9 +26,7 @@ export default function RootLayout({
       </head>
       <body className="min-h-screen" suppressHydrationWarning>
         <ThemeProvider>
-          <ApiKeysProvider>
-            {children}
-          </ApiKeysProvider>
+          {children}
         </ThemeProvider>
       </body>
     </html>

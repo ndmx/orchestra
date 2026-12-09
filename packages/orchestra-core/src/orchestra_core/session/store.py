@@ -324,16 +324,28 @@ class SessionStore:
             logger.info(f"Session closed: {session_id} ({len(self._sessions)} active)")
 
     def set_key(self, name: str, value: str) -> None:
-        """Store a key for new sessions and propagate it to existing ones.
+        """Store a provider key for new and existing sessions."""
+        self.set_keys({name: value})
 
-        Sessions that already started talking are rebuilt (memories reset) so the
-        new key actually takes effect — matching the old backend's rotate-and-
-        reinitialize semantics.
-        """
-        self.default_keystore.set(name, value)
+    def set_keys(self, keys: dict[str, str]) -> None:
+        for name, value in keys.items():
+            self.default_keystore.set(name, value)
         for session in self._sessions.values():
-            session.keystore.set(name, value)
-            if session.started:
+            changed = False
+            for name, value in keys.items():
+                if value:
+                    changed |= session.keystore.get(name) != value
+                    session.keystore.set(name, value)
+            if changed and session.started:
+                session.rebuild()
+
+    def clear_keys(self) -> None:
+        names = self.default_keystore.known_names()
+        self.default_keystore.clear()
+        for session in self._sessions.values():
+            before = {name: session.keystore.get(name) for name in names}
+            session.keystore.discard(names)
+            if session.started and any(session.keystore.get(name) != value for name, value in before.items()):
                 session.rebuild()
 
     def set_model_override(self, agent_id: str, model_name: Optional[str] = None,

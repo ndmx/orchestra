@@ -7,7 +7,6 @@ import AgentSidebar from '@/components/AgentSidebar'
 import ChatMessage from '@/components/ChatMessage'
 import TypingIndicator from '@/components/TypingIndicator'
 import SettingsModal from '@/components/SettingsModal'
-import OnboardingGate from '@/components/OnboardingGate'
 import type { AgentInfo } from '@/components/SettingsModal'
 import StageView from '@/components/stage/StageView'
 import RoomCall from '@/components/stage/RoomCall'
@@ -15,7 +14,6 @@ import { useWebSocket } from '@/hooks/useWebSocket'
 import { isCallEvent, useRoomCall } from '@/hooks/useRoomCall'
 import type { CastAgent } from '@/hooks/useWebSocket'
 import { useTheme } from '@/contexts/ThemeContext'
-import { useApiKeys } from '@/contexts/ApiKeysContext'
 import { apiUrl } from '@/lib/api'
 
 type ViewMode = 'stage' | 'classic'
@@ -60,7 +58,6 @@ const AGENTS = [
 
 export default function Home() {
   const { theme, setTheme, themes } = useTheme()
-  const { apiKeys, hasRequiredKeys } = useApiKeys()
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
   const [activeAgent, setActiveAgent] = useState<string | null>(null)
@@ -146,31 +143,6 @@ export default function Home() {
       .catch(() => {})
   }, [fetchAgents])
 
-  // Sync API keys with backend when they change
-  useEffect(() => {
-    const syncApiKeys = async () => {
-      if (!hasRequiredKeys()) return
-
-      try {
-        const response = await fetch(`${apiUrl()}/api-keys`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(apiKeys),
-        })
-
-        if (response.ok) {
-          console.log('API keys synced with backend')
-          // Keys may unlock previously unavailable personas
-          fetchAgents()
-        }
-      } catch (error) {
-        console.error('Failed to sync API keys:', error)
-      }
-    }
-
-    syncApiKeys()
-  }, [apiKeys, hasRequiredKeys, fetchAgents])
-  
   const fetchChats = async () => {
     try {
       const res = await fetch(`${apiUrl()}/chats`)
@@ -378,7 +350,11 @@ export default function Home() {
   }
 
   const handleSend = () => {
-    if (!input.trim() || isProcessing) return
+    if (!input.trim() || isProcessing || !isConnected) return
+    if (agentInfos.length > 0 && availableSpeakerIds.length === 0) {
+      setShowSettings(true)
+      return
+    }
     setMessages(prev => [...prev, { id: `user-${Date.now()}`, type: 'user', content: input, timestamp: new Date().toISOString() }])
     sendMessage(input)
     setInput('')
@@ -619,7 +595,7 @@ export default function Home() {
               )}
               <button
                 onClick={() => setShowSettings(true)}
-                className={`btn-secondary p-2.5 ${!hasRequiredKeys() ? 'ring-2 ring-yellow-500 animate-pulse' : ''}`}
+                className="btn-secondary p-2.5"
                 title="API Settings"
               >
                 <Settings className="w-4 h-4 text-[var(--theme-text-dim)]" />
@@ -730,6 +706,15 @@ export default function Home() {
         )}
 
         <RoomCall roomCode={roomCode} call={call} />
+
+        {agentInfos.length > 0 && availableSpeakerIds.length === 0 && (
+          <div className="mx-4 mt-2 flex flex-wrap items-center gap-2 text-sm text-[var(--theme-text-dim)]">
+            <span>Explore the stage and room controls. Connect a provider when you’re ready to start an AI conversation.</span>
+            <button type="button" className="btn-secondary px-3 py-1" onClick={() => setShowSettings(true)}>
+              Connect a provider
+            </button>
+          </div>
+        )}
 
         {/* Connection warning when offline */}
         {!isConnected && (
@@ -892,8 +877,6 @@ export default function Home() {
         onClose={() => setShowSettings(false)}
         onAgentsChanged={fetchAgents}
       />
-
-      <OnboardingGate onOpenSettings={() => setShowSettings(true)} />
 
       {/* Reveal modal — classic view only (stage uses tile flip) */}
       <AnimatePresence>

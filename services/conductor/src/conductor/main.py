@@ -36,7 +36,8 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Optional
 
-from fastapi import FastAPI, UploadFile, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi import Depends, FastAPI, UploadFile, WebSocket, WebSocketDisconnect, HTTPException
+from conductor.local_admin import require_local_admin
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -229,12 +230,8 @@ def _load_persisted_keys() -> None:
         logger.info(f"Loaded persisted API key slots: {loaded}")
 
 
-def _persist_keys() -> None:
-    payload = {}
-    for field_name, env_name in KEY_ENV_NAMES.items():
-        # Only persist explicitly set (non-env) keys from the in-memory store.
-        if env_name in sessions.default_keystore._keys and sessions.default_keystore._keys[env_name]:
-            payload[field_name] = sessions.default_keystore._keys[env_name]
+def _persist_keys(keys: dict[str, str]) -> None:
+    payload = {field: keys[name] for field, name in KEY_ENV_NAMES.items() if name in keys}
     KEYS_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = KEYS_FILE.with_suffix(".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -475,7 +472,6 @@ async def websocket_chat(websocket: WebSocket):
         # No keyed speaker yet. Keep the socket up so Settings, a guest, and an
         # outside agent can still use the room.
         logger.warning(f"Session {sid} has no usable speakers: {exc}")
-        await emit(ErrorEvent(message=str(exc)).to_wire())
         blind = False
         cast_members = []
     await emit(CastEvent(
@@ -680,35 +676,32 @@ async def reset_session(session_id: Optional[str] = None):
     return {"status": "ok", "message": f"All sessions reset ({count})"}
 
 
-@app.post("/api-keys")
+@app.post("/api-keys", dependencies=[Depends(require_local_admin)])
 async def update_api_keys(keys: ApiKeysUpdate):
-    """Store keys process-locally and apply them to new AND existing sessions.
-
-    Sessions that already started talking are rebuilt (agent memories reset) so
-    the rotated key actually takes effect — same semantics the old backend had.
-    Keys are NEVER written to os.environ and never echoed back.
-    """
-    provided = {}
-    for field_name, env_name in KEY_ENV_NAMES.items():
-        value = getattr(keys, field_name)
-        if value:
-            sessions.set_key(env_name, value)
-            provided[field_name] = True
-        else:
-            provided[field_name] = False
-
-    logger.info(f"API keys updated for: {[k for k, v in provided.items() if v]}")
-    _persist_keys()
-    return {"status": "ok", "message": "API keys applied to new and existing sessions",
-            "keys_provided": provided}
+    """Persist provider keys before applying them to sessions."""
+    updates = {
+        name: value.strip()
+        for field, name in KEY_ENV_NAMES.items()
+        if (value := getattr(keys, field)) and value.strip()
+    }
+    if updates:
+        stored = sessions.default_keystore
+        persisted = {name: stored.get(name) for name in stored.known_names()}
+        _persist_keys({**persisted, **updates})
+        sessions.set_keys(updates)
+    return {
+        "status": "ok",
+        "message": "API keys applied to new and existing sessions",
+        "keys_provided": {field: name in updates for field, name in KEY_ENV_NAMES.items()},
+    }
 
 
-@app.delete("/api-keys")
+@app.delete("/api-keys", dependencies=[Depends(require_local_admin)])
 async def clear_api_keys():
-    """Forget all UI-supplied keys (env-file keys still apply). For 'Clear All'."""
-    sessions.default_keystore.clear()
-    _persist_keys()
-    return {"status": "ok", "message": "UI-supplied keys cleared for new sessions"}
+    """Forget UI-supplied keys in new and active sessions."""
+    _persist_keys({})
+    sessions.clear_keys()
+    return {"status": "ok", "message": "Saved API keys cleared"}
 
 
 VALID_AGENT_IDS = {"alex", "pat", "elena", "rico", "leo"}
@@ -852,7 +845,7 @@ async def resolve_persona_tuning(agent_id: str, body: ProposalDecision):
             "tuning": sessions.persona_tuning_state().get(agent_id)}
 
 
-@app.post("/auth/{provider}/start")
+@app.post("/auth/{provider}/start", dependencies=[Depends(require_local_admin)])
 async def oauth_start(provider: str):
     """Begin subscription sign-in. Returns the user code + verification URL to
     display; the browser polls /auth/{provider}/poll until approved.
@@ -883,7 +876,7 @@ async def oauth_start(provider: str):
     }
 
 
-@app.post("/auth/{provider}/poll")
+@app.post("/auth/{provider}/poll", dependencies=[Depends(require_local_admin)])
 async def oauth_poll(provider: str):
     """One poll step. Returns {status: pending|complete|denied|expired}."""
     pending = _pending_logins.get(provider)
@@ -910,7 +903,7 @@ async def oauth_status():
     return {p: tokens.status(p) for p in ("xai", "openai")}
 
 
-@app.post("/auth/{provider}/logout")
+@app.post("/auth/{provider}/logout", dependencies=[Depends(require_local_admin)])
 async def oauth_logout(provider: str):
     existed = tokens.logout(provider)
     # drop any personas backed by this provider
@@ -921,7 +914,7 @@ async def oauth_logout(provider: str):
     return {"status": "ok", "was_signed_in": existed}
 
 
-@app.post("/personas/backing")
+@app.post("/personas/backing", dependencies=[Depends(require_local_admin)])
 async def set_persona_backing(backing: OAuthBacking):
     """Point a persona at a subscription login, or clear it (provider=null)."""
     agent_id = _require_agent_id(backing.agent_id)
@@ -934,7 +927,7 @@ async def set_persona_backing(backing: OAuthBacking):
     return {"status": "ok", "agent_id": agent_id, "provider": backing.provider}
 
 
-@app.post("/providers")
+@app.post("/providers", dependencies=[Depends(require_local_admin)])
 async def set_provider_override(override: ProviderOverride):
     """Point a persona at a custom OpenAI-compatible endpoint (OpenRouter,
     Ollama, LM Studio, a personal gateway...). Key values are never echoed."""
@@ -947,7 +940,7 @@ async def set_provider_override(override: ProviderOverride):
     return {"status": "ok", "agent_id": override.agent_id.lower()}
 
 
-@app.delete("/providers/{agent_id}")
+@app.delete("/providers/{agent_id}", dependencies=[Depends(require_local_admin)])
 async def clear_provider_override(agent_id: str):
     existed = sessions.clear_provider_override(agent_id.lower())
     return {"status": "ok", "removed": existed}

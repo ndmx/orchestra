@@ -10,20 +10,20 @@ from __future__ import annotations
 import json
 import os
 import secrets
-import threading
-import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from conductor import updates as update_check
 
 BUILTIN_SEATS = ("alex", "pat", "elena", "rico", "leo")
 SCENARIOS = ("podcast_panel", "blind_panel", "chat_1on1")
+
+from conductor.local_admin import require_local_admin
 
 router = APIRouter()
 _state: dict = {"sessions": None, "memory": None, "hub": None, "saved": {}}
@@ -639,15 +639,14 @@ async def updates_check(body: UpdatesCheckBody | None = None):
     return result
 
 
-@router.post("/updates/quit")
-async def updates_quit():
+@router.post("/updates/quit", dependencies=[Depends(require_local_admin)])
+async def updates_quit(request: Request):
     """User-initiated quit so they can reopen the newly installed build."""
 
-    def _exit() -> None:
-        time.sleep(0.5)
-        os._exit(0)
-
-    threading.Thread(target=_exit, daemon=True).start()
+    quit_desktop = getattr(request.app.state, "quit_desktop", None)
+    if quit_desktop is None:
+        raise HTTPException(status_code=409, detail="Quit is only available in the desktop app.")
+    quit_desktop()
     return {"ok": True, "message": "Quitting Orchestra — open it again to use the new build."}
 
 

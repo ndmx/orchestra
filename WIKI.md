@@ -10,15 +10,35 @@ file changes with it.
 
 ## 0. Local product app
 
-Install and run on your computer; the show opens in your default browser:
+Orchestra opens the stage in your browser. You can explore the interface and
+use the room controls without a provider. Open **API Settings** when you want
+to connect a provider and start an AI conversation. Manage saved API keys and
+quit the desktop server from the browser on the host computer.
+
+Download the binary for your OS and processor from
+[GitHub Releases](https://github.com/ndmx/orchestra/releases/latest).
+
+| System | x86-64 | ARM64 |
+| --- | --- | --- |
+| Linux (glibc) | `Orchestra-linux-x64` | `Orchestra-linux-arm64` |
+| macOS | `Orchestra-macos-x64` | `Orchestra-macos-arm64` |
+| Windows | `Orchestra-windows-x64.exe` | `Orchestra-windows-arm64.exe` |
+
+On Linux and macOS, run `chmod +x` on the downloaded binary before launching it.
+The release's `install.sh` and `install.ps1` scripts select the binary for your
+machine and install it under your user account. The release artifacts are
+standalone binaries. The workflow builds and smoke-tests them on native runners
+before publishing a tag.
+
+To run from source with Python, uv, and Node.js available:
 
 ```sh
-./apps/orchestra-desktop/scripts/build_ui.sh
-uv sync --all-packages
-uv run orchestra launch
+bash apps/orchestra-desktop/scripts/build_ui.sh
+uv sync --locked --all-packages
+uv run orchestra-app
 ```
 
-Data (keys, chats, memory) lives in the platform Orchestra app-data folder. Tag `orchestra-v*` builds installers via `.github/workflows/orchestra-release.yml`. Bring your own API keys — Orchestra does not host frontier inference.
+Keys, chats, and memory live in the platform Orchestra app-data folder.
 
 ## 1. What we're building
 
