@@ -10,6 +10,7 @@ Phase 2 architecture:
 """
 
 import os
+import secrets
 from pathlib import Path
 
 # services/conductor by default; ORCHESTRA_DATA_DIR relocates durable state for the app.
@@ -20,6 +21,7 @@ CHATS_DIR = Path(os.getenv("ORCHESTRA_CHATS_DIR", DATA_ROOT / "chats"))
 CHATS_DIR.mkdir(parents=True, exist_ok=True)
 AVATARS_DIR = Path(os.getenv("ORCHESTRA_AVATARS_DIR", DATA_ROOT / "avatars"))
 AVATARS_DIR.mkdir(parents=True, exist_ok=True)
+STAGE_MEDIA_DIR = DATA_ROOT / "stage-media"
 KEYS_FILE = Path(os.getenv("ORCHESTRA_KEYS_FILE", DATA_ROOT / "keys.json"))
 UI_DIR = Path(os.getenv("ORCHESTRA_UI_DIR", "")).expanduser() if os.getenv("ORCHESTRA_UI_DIR") else None
 if UI_DIR is not None:
@@ -29,6 +31,7 @@ from dotenv import find_dotenv, load_dotenv
 load_dotenv(find_dotenv(usecwd=True))
 
 import asyncio
+import base64
 import json
 import logging
 import time
@@ -39,8 +42,9 @@ from typing import Optional
 from fastapi import Depends, FastAPI, UploadFile, WebSocket, WebSocketDisconnect, HTTPException
 from conductor.local_admin import require_local_admin
 from conductor.live_mic import relay_microphone
+from conductor.stage_media import ASSET_NAME, FOCUS_REGIONS, IMAGE_TYPES, MAX_IMAGE_BYTES, list_images, save_image
 from conductor.local_model import LocalModel, browse_models, model_file
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -427,6 +431,9 @@ async def chat(message: ChatMessage):
     return result
 
 
+_active_turns: dict[str, asyncio.Task] = {}
+
+
 @app.websocket("/ws/chat")
 async def websocket_chat(websocket: WebSocket):
     """Streaming endpoint. Optional ?room= joins that room's shared session."""
@@ -499,130 +506,167 @@ async def websocket_chat(websocket: WebSocket):
         await websocket.send_json(room.stage_card)
     logger.info(f"WebSocket connected to session {sid} (blind={blind})")
 
-    # Accumulate streamed content PER AGENT: the heat phase interleaves multiple
-    # agents' chunks, so a single "current agent" buffer garbles the transcript.
-    agent_content: dict[str, str] = {}
-    agent_meta: dict[str, dict] = {}
+    owned_turn = None
 
-    try:
-        while True:
-            data = await websocket.receive_text()
-            message = json.loads(data)
-            if not isinstance(message, dict):
-                continue
-            if await _handle_call(room, peer_id, message):
-                continue
-            user_input = message.get("content", "")
-            if not user_input:
-                continue
-
-            speaker = (message.get("speaker") or "guest").strip() or "guest"
-            session.action.add_message(speaker, user_input,
-                                       session.orchestrator.state.phase.value)
+    async def run_turn(message: dict, user_input: str) -> None:
+        agent_content: dict[str, str] = {}
+        agent_meta: dict[str, dict] = {}
+        try:
+            speaker = str(message.get("speaker") or "guest").strip() or "guest"
+            panel = session.orchestrator
+            session.action.add_message(speaker, user_input, panel.state.phase.value)
             await emit(AckEvent(content=user_input).to_wire())
             await emit(
                 {"type": "guest_message", "speaker": speaker, "content": user_input},
                 exclude_self=True,
             )
+            images = list_images(STAGE_MEDIA_DIR / room.code, room.code) if room else []
+            panel_input = user_input
+            if images:
+                index = ", ".join(f'{image["name"]} ({image["id"]})' for image in images)
+                panel_input += f"\n[Stage image library: {index}]"
+            draft = room.stage_draft if room else None
+            if room is not None:
+                room.stage_draft = None
+            prepared = None
+            if draft and draft[0] is panel and draft[1] == len(panel.engine.conversation_log):
+                if draft[2] == _draft_text(user_input) and time.monotonic() < draft[3]:
+                    prepared = draft[4]
+            stream = (
+                panel.engine.run_single_stream(panel_input, speaker, prepared=prepared)
+                if message.get("reply_mode") == "single"
+                else panel.process_user_input_stream(panel_input, speaker=speaker)
+            )
+            async for event in stream:
+                etype = event.get("type")
+                agent_id = (event.get("agent_name") or "").lower()
 
-            agent_content.clear()
-            agent_meta.clear()
+                if etype == "thinking":
+                    agent_meta[agent_id] = {
+                        "thinking": event["data"],
+                        "agent_role": event.get("agent_role", ""),
+                    }
+                    await emit(AgentStartEvent(
+                        agent_id=agent_id,
+                        agent_name=event["agent_name"],
+                        agent_role=event.get("agent_role", ""),
+                        thinking=event["data"],
+                        timestamp=datetime.now().isoformat(),
+                    ).to_wire())
 
-            try:
-                async for event in session.orchestrator.process_user_input_stream(
-                    user_input, speaker=speaker,
-            ):
-                    etype = event.get("type")
-                    agent_id = (event.get("agent_name") or "").lower()
-
-                    if etype == "thinking":
-                        agent_meta[agent_id] = {
-                            "thinking": event["data"],
-                            "agent_role": event.get("agent_role", ""),
-                        }
+                elif etype == "metadata":
+                    if agent_id not in agent_meta:
+                        agent_meta[agent_id] = {"thinking": "",
+                                                "agent_role": event.get("agent_role", "")}
                         await emit(AgentStartEvent(
                             agent_id=agent_id,
                             agent_name=event["agent_name"],
                             agent_role=event.get("agent_role", ""),
-                            thinking=event["data"],
                             timestamp=datetime.now().isoformat(),
                         ).to_wire())
+                    await emit(AgentMetadataEvent(
+                        agent_id=agent_id,
+                        signal=event.get("signal", "none"),
+                        urgency=event.get("urgency", 1),
+                        wants_floor=event.get("wants_floor", False),
+                    ).to_wire())
 
-                    elif etype == "metadata":
-                        if agent_id not in agent_meta:
-                            agent_meta[agent_id] = {"thinking": "",
-                                                    "agent_role": event.get("agent_role", "")}
-                            await emit(AgentStartEvent(
-                                agent_id=agent_id,
-                                agent_name=event["agent_name"],
-                                agent_role=event.get("agent_role", ""),
-                                timestamp=datetime.now().isoformat(),
-                            ).to_wire())
-                        await emit(AgentMetadataEvent(
-                            agent_id=agent_id,
-                            signal=event.get("signal", "none"),
-                            urgency=event.get("urgency", 1),
-                            wants_floor=event.get("wants_floor", False),
+                elif etype == "content_chunk":
+                    agent_content[agent_id] = agent_content.get(agent_id, "") + event["data"]
+                    await emit(ContentChunkEvent(
+                        agent_id=agent_id, chunk=event["data"],
+                    ).to_wire())
+
+                elif etype == "done":
+                    full = event.get("full_content", "") or agent_content.get(agent_id, "")
+                    await emit(AgentDoneEvent(
+                        agent_id=agent_id, full_content=full,
+                    ).to_wire())
+                    card = _stage_card(event.get("stage_card"), event.get("agent_name") or agent_id, images)
+                    if card:
+                        if room is not None:
+                            room.stage_card = card
+                        await emit(card)
+                    meta = agent_meta.get(agent_id, {})
+                    session.action.add_message(
+                        agent_id, full, session.orchestrator.state.phase.value,
+                        metadata={"thinking": meta.get("thinking", "")},
+                    )
+                    agent_content.pop(agent_id, None)
+
+                elif etype == "error":
+                    await emit(AgentErrorEvent(
+                        agent_id=agent_id or "unknown",
+                        message=event.get("data", "Unknown error"),
+                    ).to_wire())
+
+                elif etype == "agent_removed":
+                    await emit(AgentRemovedEvent(
+                        agent_id=agent_id,
+                        agent_name=event.get("agent_name", ""),
+                        reason=event.get("reason", ""),
+                    ).to_wire())
+
+                elif etype == "phase":
+                    await emit(PhaseChangedEvent(
+                        phase=event.get("phase", ""),
+                    ).to_wire())
+
+                elif etype == "all_done":
+                    session.action.save_current_chat()
+                    # Snapshot the transcript now so the background summarizer
+                    # captures exactly this show, even if a next one starts.
+                    _log_snap = list(session.orchestrator.get_conversation_log())
+                    asyncio.create_task(_safe_update_memory(session, _log_snap))
+                    # Blind Panel: reveal provenance after the first landing
+                    if session.orchestrator.scenario.blind and not session.revealed:
+                        session.revealed = True
+                        await emit(RevealEvent(
+                            agents=_cast_members(session, include_provenance=True),
                         ).to_wire())
+                    await emit(DoneEvent().to_wire())
 
-                    elif etype == "content_chunk":
-                        agent_content[agent_id] = agent_content.get(agent_id, "") + event["data"]
-                        await emit(ContentChunkEvent(
-                            agent_id=agent_id, chunk=event["data"],
-                        ).to_wire())
+        except asyncio.CancelledError:
+            session.action.save_current_chat()
+            raise
+        except Exception as error:
+            logger.exception("Error processing user input")
+            await emit(ErrorEvent(message=str(error)).to_wire())
 
-                    elif etype == "done":
-                        full = event.get("full_content", "") or agent_content.get(agent_id, "")
-                        await emit(AgentDoneEvent(
-                            agent_id=agent_id, full_content=full,
-                        ).to_wire())
-                        card = _stage_card(event.get("stage_card"), event.get("agent_name") or agent_id)
-                        if card:
-                            if room is not None:
-                                room.stage_card = card
-                            await emit(card)
-                        meta = agent_meta.get(agent_id, {})
-                        session.action.add_message(
-                            agent_id, full, session.orchestrator.state.phase.value,
-                            metadata={"thinking": meta.get("thinking", "")},
-                        )
-                        agent_content.pop(agent_id, None)
+    async def interrupt() -> None:
+        active = _active_turns.get(sid)
+        if active is None or active.done():
+            return
+        active.cancel()
+        await asyncio.gather(active, return_exceptions=True)
+        await emit({"type": "turn_interrupted"})
 
-                    elif etype == "error":
-                        await emit(AgentErrorEvent(
-                            agent_id=agent_id or "unknown",
-                            message=event.get("data", "Unknown error"),
-                        ).to_wire())
-
-                    elif etype == "agent_removed":
-                        await emit(AgentRemovedEvent(
-                            agent_id=agent_id,
-                            agent_name=event.get("agent_name", ""),
-                            reason=event.get("reason", ""),
-                        ).to_wire())
-
-                    elif etype == "phase":
-                        await emit(PhaseChangedEvent(
-                            phase=event.get("phase", ""),
-                        ).to_wire())
-
-                    elif etype == "all_done":
-                        session.action.save_current_chat()
-                        # Snapshot the transcript now so the background summarizer
-                        # captures exactly this show, even if a next one starts.
-                        _log_snap = list(session.orchestrator.get_conversation_log())
-                        asyncio.create_task(_safe_update_memory(session, _log_snap))
-                        # Blind Panel: reveal provenance after the first landing
-                        if session.orchestrator.scenario.blind and not session.revealed:
-                            session.revealed = True
-                            await emit(RevealEvent(
-                                agents=_cast_members(session, include_provenance=True),
-                            ).to_wire())
-                        await emit(DoneEvent().to_wire())
-
-            except Exception as e:
-                logger.exception("Error processing user input")
-                await emit(ErrorEvent(message=str(e)).to_wire())
+    try:
+        while True:
+            message = json.loads(await websocket.receive_text())
+            if not isinstance(message, dict):
+                continue
+            if await _handle_call(room, peer_id, message):
+                continue
+            if message.get("type") == "interrupt":
+                try:
+                    require_local_admin(websocket)
+                except HTTPException:
+                    continue
+                await interrupt()
+                continue
+            user_input = message.get("content")
+            if not isinstance(user_input, str) or not user_input.strip():
+                continue
+            active = _active_turns.get(sid)
+            if active and not active.done():
+                await websocket.send_json(ErrorEvent(message="The panel is already replying.").to_wire())
+                continue
+            owned_turn = asyncio.create_task(run_turn(message, user_input))
+            _active_turns[sid] = owned_turn
+            owned_turn.add_done_callback(
+                lambda completed: _active_turns.pop(sid, None) if _active_turns.get(sid) is completed else None
+            )
 
     except WebSocketDisconnect:
         logger.info(f"WebSocket disconnected from session {sid}")
@@ -636,6 +680,13 @@ async def websocket_chat(websocket: WebSocket):
             await _drop_call_peer(room, websocket, peer_id)
         else:
             sessions.close(sid)
+
+    finally:
+        if owned_turn and not owned_turn.done():
+            owned_turn.cancel()
+            await asyncio.gather(owned_turn, return_exceptions=True)
+            if room is not None:
+                await emit({"type": "turn_interrupted"})
 
 
 async def _handle_call(room, peer_id: Optional[str], message: dict) -> bool:
@@ -1013,17 +1064,103 @@ async def stop_local_model():
     return _local_model_status()
 
 
-def _stage_card(raw, speaker: str) -> dict | None:
+def _stage_card(raw, speaker: str, images: list[dict] | None = None) -> dict | None:
     if not isinstance(raw, dict) or not isinstance(raw.get("title"), str):
         return None
     title = raw["title"].strip()[:80]
+    if not title:
+        return None
     rows = raw.get("items")
-    if not title or not isinstance(rows, list):
+    items = [row.strip()[:160] for row in rows[:3] if isinstance(row, str) and row.strip()] if isinstance(rows, list) else []
+    image = next((item for item in (images or []) if item["id"] == raw.get("image_id")), None)
+    prompt = raw.get("image_prompt")
+    prompt = prompt.strip()[:500] if isinstance(prompt, str) else ""
+    if not (items or image or prompt):
         return None
-    items = [row.strip()[:160] for row in rows[:3] if isinstance(row, str) and row.strip()]
-    if not items:
-        return None
-    return {"type": "stage_card", "speaker": speaker[:80], "title": title, "items": items}
+    card = {"type": "stage_card", "speaker": speaker[:80], "title": title, "items": items}
+    if prompt and not image:
+        card["image_prompt"] = prompt
+    if image:
+        card["image"] = image
+        focus = raw.get("focus")
+        if isinstance(focus, str) and focus in FOCUS_REGIONS:
+            card["focus"] = focus
+    return card
+
+
+@app.get("/stage/assets", dependencies=[Depends(require_local_admin)])
+async def stage_assets():
+    room = control.ensure_room()
+    return list_images(STAGE_MEDIA_DIR / room.code, room.code)
+
+
+@app.post("/stage/assets", dependencies=[Depends(require_local_admin)])
+async def add_stage_asset(file: UploadFile):
+    room = control.ensure_room()
+    data = await file.read(MAX_IMAGE_BYTES + 1)
+    asset = save_image(STAGE_MEDIA_DIR / room.code, file.filename or "image", data)
+    return next(item for item in list_images(STAGE_MEDIA_DIR / room.code, room.code) if item["id"] == asset)
+
+
+class StageImagePrompt(BaseModel):
+    prompt: str = Field(min_length=1, max_length=500)
+
+
+@app.post("/stage/assets/generate", dependencies=[Depends(require_local_admin)])
+async def generate_stage_image(body: StageImagePrompt):
+    key = sessions.default_keystore.get("OPENAI_API_KEY")
+    if not key:
+        raise HTTPException(status_code=409, detail="Add an OpenAI API key to generate a stage image.")
+    room = control.ensure_room()
+    directory = STAGE_MEDIA_DIR / room.code
+    if len(list_images(directory, room.code)) >= 12:
+        raise HTTPException(status_code=409, detail="The stage library is full.")
+    from openai import AsyncOpenAI, OpenAIError
+
+    try:
+        async with AsyncOpenAI(api_key=key, timeout=90, max_retries=0) as client:
+            result = await client.images.generate(
+                model="gpt-image-2.5-flare", prompt=body.prompt, size="1024x1024",
+                output_format="jpeg", output_compression=80, n=1,
+            )
+        encoded = result.data[0].b64_json if result.data else None
+        if not encoded:
+            raise HTTPException(status_code=502, detail="The image provider returned no image.")
+        asset = save_image(directory, f"{body.prompt[:48]}.jpg", base64.b64decode(encoded, validate=True))
+    except (OpenAIError, ValueError) as error:
+        logger.warning("Stage image generation failed: %s", type(error).__name__)
+        raise HTTPException(status_code=502, detail="Could not generate a stage image. Check your OpenAI API access.") from error
+    return next(item for item in list_images(directory, room.code) if item["id"] == asset)
+
+
+@app.get("/stage/assets/{code}/{asset}")
+async def stage_asset(code: str, asset: str):
+    room = control._hub().get(code)
+    if room is None or not ASSET_NAME.fullmatch(asset):
+        raise HTTPException(status_code=404)
+    path = STAGE_MEDIA_DIR / room.code / asset
+    if not path.is_file():
+        raise HTTPException(status_code=404)
+    return FileResponse(path, media_type=IMAGE_TYPES[path.suffix[1:]],
+                        headers={"X-Content-Type-Options": "nosniff"})
+
+
+class StageImage(BaseModel):
+    image_id: str = Field(max_length=80)
+    focus: str | None = Field(default=None, max_length=20)
+
+
+@app.put("/stage/card", dependencies=[Depends(require_local_admin)])
+async def show_stage_image(body: StageImage):
+    room = control.ensure_room()
+    images = list_images(STAGE_MEDIA_DIR / room.code, room.code)
+    image = next((item for item in images if item["id"] == body.image_id), None)
+    if image is None:
+        raise HTTPException(status_code=404, detail="That image is not in this room’s library.")
+    card = _stage_card({"title": image["name"], "image_id": body.image_id, "focus": body.focus}, "Host", images)
+    room.stage_card = card
+    await control._hub().broadcast(room.code, card)
+    return card
 
 
 @app.delete("/stage/card", dependencies=[Depends(require_local_admin)])
@@ -1037,11 +1174,57 @@ async def clear_stage_card():
 class AgentSpeech(BaseModel):
     agent: str = Field(max_length=80)
     text: str = Field(min_length=1, max_length=4000)
+    share: bool = False
+
+
+def _draft_text(text: str) -> str:
+    return " ".join(text.strip().rstrip(".?!").split())
+
+
+class VoiceDraft(BaseModel):
+    partial: str = Field(min_length=35, max_length=1500)
+
+
+@app.post("/voice-draft", dependencies=[Depends(require_local_admin)])
+async def prepare_voice_draft(body: VoiceDraft):
+    room = control.ensure_room()
+    session = sessions.get(room.session_id)
+    active = _active_turns.get(room.session_id)
+    if session is None or room.drafting or (active and not active.done()):
+        return {"prepared": False}
+    room.drafting = True
+    room.stage_draft = None
+    try:
+        panel = session.orchestrator
+        engine = panel.engine
+        length = len(engine.conversation_log)
+        agent = engine.agents[engine.single_speaker()]
+        partial = _draft_text(body.partial)
+        messages = [*agent.get_context_messages(), {"role": "user", "content": f"[Host]: {partial}"}]
+        raw = await asyncio.wait_for(agent.provider.generate(agent.system_prompt, messages), timeout=15)
+        answer = agent._parse_response(raw).get("content")
+        if isinstance(answer, str) and answer.strip() and len(engine.conversation_log) == length:
+            room.stage_draft = (panel, length, partial, time.monotonic() + 20, answer)
+            return {"prepared": True}
+    except Exception as error:
+        logger.info("Could not prepare an early voice draft: %s", type(error).__name__)
+    finally:
+        room.drafting = False
+    return {"prepared": False}
 
 
 @app.websocket("/ws/live-mic")
 async def live_mic(websocket: WebSocket):
     await relay_microphone(websocket, sessions.default_keystore.get("OPENAI_API_KEY"))
+
+
+@app.get("/stage/audio/{code}/{audio_id}")
+async def shared_agent_audio(code: str, audio_id: str):
+    room = control._hub().get(code)
+    audio = room.stage_audio.get(audio_id) if room else None
+    if audio is None:
+        raise HTTPException(status_code=404)
+    return Response(audio, media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.post("/agent-speech", dependencies=[Depends(require_local_admin)])
@@ -1063,7 +1246,15 @@ async def agent_speech(body: AgentSpeech):
     except OpenAIError as error:
         logger.warning("Agent speech request failed: %s", type(error).__name__)
         raise HTTPException(status_code=502, detail="Could not generate agent audio. Check your OpenAI API access.") from error
-    return Response(speech.content, media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
+    audio = speech.content
+    if body.share:
+        room = control.ensure_room()
+        audio_id = secrets.token_urlsafe(12)
+        room.stage_audio[audio_id] = audio
+        while len(room.stage_audio) > 8:
+            del room.stage_audio[next(iter(room.stage_audio))]
+        await control._hub().broadcast(room.code, {"type": "agent_audio", "url": f"/stage/audio/{room.code}/{audio_id}"})
+    return Response(audio, media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/memory")

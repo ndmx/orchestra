@@ -3,6 +3,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { Circle, Square } from 'lucide-react'
 
+type SavePicker = (options: { suggestedName: string; types: { description: string; accept: Record<string, string[]> }[] }) => Promise<FileSystemFileHandle>
+
+function recordingFilename(extension: string) {
+  return `orchestra-${new Date().toISOString().replace(/[:.]/g, '-')}.${extension}`
+}
+
 type Capture = {
   recorder: MediaRecorder
   display: MediaStream
@@ -24,9 +30,12 @@ export default function StageRecorder({ localStream }: { localStream: MediaStrea
   const [recording, setRecording] = useState(false)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
+  const [destination, setDestination] = useState<FileSystemFileHandle | null>(null)
+  const [canSaveDirectly, setCanSaveDirectly] = useState(false)
 
   useEffect(() => {
     mounted.current = true
+    setCanSaveDirectly(typeof (window as Window & { showSaveFilePicker?: SavePicker }).showSaveFilePicker === 'function')
     return () => {
       mounted.current = false
       const active = capture.current
@@ -36,6 +45,22 @@ export default function StageRecorder({ localStream }: { localStream: MediaStrea
       capture.current = null
     }
   }, [])
+
+  const chooseDestination = async () => {
+    const savePicker = (window as Window & { showSaveFilePicker?: SavePicker }).showSaveFilePicker
+    if (!savePicker) return
+    setError('')
+    try {
+      setDestination(await savePicker.call(window, {
+        suggestedName: recordingFilename('webm'),
+        types: [{ description: 'WebM video', accept: { 'video/webm': ['.webm'] } }],
+      }))
+    } catch (failure) {
+      if (!(failure instanceof DOMException && failure.name === 'AbortError')) {
+        setError('Could not choose a recording file.')
+      }
+    }
+  }
 
   const start = async () => {
     setStatus('')
@@ -48,6 +73,7 @@ export default function StageRecorder({ localStream }: { localStream: MediaStrea
     let display: MediaStream | null = null
     let ownedMic: MediaStream | null = null
     let mixer: AudioContext | null = null
+    let writer: FileSystemWritableFileStream | null = null
 
     try {
       display = await navigator.mediaDevices.getDisplayMedia({
@@ -82,26 +108,61 @@ export default function StageRecorder({ localStream }: { localStream: MediaStrea
       const mimeType = ['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'].find(type =>
         MediaRecorder.isTypeSupported(type)
       )
+      if (destination && !mimeType?.startsWith('video/webm')) {
+        throw new Error('This browser cannot write a WebM recording to the selected file.')
+      }
+      if (destination) writer = await destination.createWritable()
+      if (!mounted.current) return
       const recorder = new MediaRecorder(recordingStream, mimeType ? { mimeType } : undefined)
       const chunks: Blob[] = []
       let failed = false
+      let receivedData = false
+      let diskWrites = Promise.resolve()
 
       recorder.ondataavailable = event => {
-        if (event.data.size) chunks.push(event.data)
+        if (!event.data.size) return
+        receivedData = true
+        if (!writer) {
+          chunks.push(event.data)
+          return
+        }
+        const file = writer
+        diskWrites = diskWrites.then(async () => {
+          if (!failed) await file.write(event.data)
+        }).catch(() => {
+          failed = true
+          if (mounted.current) setError('Could not write the recording file.')
+          if (recorder.state !== 'inactive') recorder.stop()
+        })
       }
       recorder.onerror = () => {
         failed = true
         if (mounted.current) setError('The browser stopped recording because of an error.')
       }
-      recorder.onstop = () => {
+      recorder.onstop = async () => {
         releaseCapture(display, ownedMic, mixer)
         if (capture.current?.recorder === recorder) capture.current = null
+        await diskWrites
+        if (writer) {
+          try {
+            if (failed || !receivedData) await writer.abort()
+            else await writer.close()
+          } catch {
+            failed = true
+            if (mounted.current) setError('Could not finalize the recording file.')
+          }
+        }
         if (!mounted.current) return
         setRecording(false)
         setBusy(false)
-        if (failed || chunks.length === 0) {
+        if (failed || !receivedData) {
           if (!failed) setError('No video was captured. Try recording again.')
           setStatus('')
+          return
+        }
+        if (destination) {
+          setStatus(`Recording saved to ${destination.name}.`)
+          setDestination(null)
           return
         }
         const type = recorder.mimeType || chunks[0].type
@@ -109,7 +170,7 @@ export default function StageRecorder({ localStream }: { localStream: MediaStrea
         const url = URL.createObjectURL(new Blob(chunks, { type }))
         const link = document.createElement('a')
         link.href = url
-        link.download = `orchestra-${new Date().toISOString().replace(/[:.]/g, '-')}.${extension}`
+        link.download = recordingFilename(extension)
         link.click()
         setTimeout(() => URL.revokeObjectURL(url), 60_000)
         setStatus('Recording download started.')
@@ -135,7 +196,10 @@ export default function StageRecorder({ localStream }: { localStream: MediaStrea
         setError(failure instanceof Error ? failure.message : 'Could not start recording.')
       }
     } finally {
-      if (!capture.current || capture.current.display !== display) releaseCapture(display, ownedMic, mixer)
+      if (!capture.current || capture.current.display !== display) {
+        releaseCapture(display, ownedMic, mixer)
+        if (writer) await writer.abort().catch(() => {})
+      }
       if (mounted.current) setBusy(false)
     }
   }
@@ -166,6 +230,12 @@ export default function StageRecorder({ localStream }: { localStream: MediaStrea
           Include mic
         </label>
       )}
+      {!recording && canSaveDirectly && (
+        <button type="button" className="btn-secondary px-2 py-1 text-xs" disabled={busy} onClick={chooseDestination}>
+          {destination ? 'Change recording file' : 'Save directly to file'}
+        </button>
+      )}
+      {!recording && destination && <span className="text-xs text-[var(--theme-text-dim)]">{destination.name}</span>}
       {status && <span role="status" className="text-xs text-[var(--theme-text-dim)]">{status}</span>}
       {error && <span role="alert" className="text-xs text-red-400">{error}</span>}
     </div>

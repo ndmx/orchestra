@@ -88,6 +88,9 @@ class Room:
     call_peers: dict[str, CallPeer] = field(default_factory=dict)
     home: bool = False
     stage_card: dict | None = None
+    stage_draft: tuple | None = None
+    drafting: bool = False
+    stage_audio: dict[str, bytes] = field(default_factory=dict)
 
     def public(self, include_host_token: bool = False) -> dict:
         body = {

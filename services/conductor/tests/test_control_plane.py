@@ -327,3 +327,56 @@ def test_live_mic_relay_streams_pcm_and_returns_final_transcript(monkeypatch):
             socket.send_text("commit")
             assert socket.receive_json()["type"] == "committed"
             assert socket.receive_json() == {"type": "final", "id": "one", "text": "A complete thought."}
+
+
+def test_host_interrupt_cancels_stream_and_allows_next_turn(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from orchestra_core.session.store import Session
+
+    cancelled = []
+
+    async def stream(text, speaker):
+        if text == "First turn":
+            try:
+                yield {"type": "thinking", "agent_name": "Alex", "data": ""}
+                await asyncio.sleep(30)
+            finally:
+                cancelled.append(True)
+        else:
+            yield {"type": "done", "agent_name": "Alex", "full_content": "New answer."}
+
+    panel = SimpleNamespace(scenario=SimpleNamespace(blind=False, cast=[]), agents={},
+                            state=SimpleNamespace(phase=SimpleNamespace(value="discussion")),
+                            process_user_input_stream=stream)
+    monkeypatch.setattr(Session, "orchestrator", property(lambda session: panel))
+    with TestClient(main.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
+        room = client.get("/rooms/current").json()["code"]
+        with client.websocket_connect(f"ws://127.0.0.1/ws/chat?room={room}",
+                                      headers={"Origin": "http://127.0.0.1"}) as socket:
+            _until(socket, "call_hello")
+            socket.send_json({"content": "First turn"})
+            _until(socket, "agent_start")
+            socket.send_json({"type": "interrupt"})
+            _until(socket, "turn_interrupted")
+            assert cancelled == [True]
+            socket.send_json({"content": "Second turn"})
+            assert _until(socket, "agent_done")["full_content"] == "New answer."
+
+
+def test_stage_image_upload_and_broadcast(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "STAGE_MEDIA_DIR", tmp_path)
+    with TestClient(main.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
+        room = client.get("/rooms/current").json()["code"]
+        assert client.post("/stage/assets", files={"file": ("bad.svg", b"<svg/>", "image/svg+xml")}).status_code == 415
+        png = b"\x89PNG\r\n\x1a\n" + b"test"
+        asset = client.post("/stage/assets", files={"file": ("Storyboard.png", png, "image/png")}).json()
+        assert client.get(asset["url"]).content == png
+        assert client.get("/stage/assets").json() == [asset]
+        with client.websocket_connect(f"ws://127.0.0.1/ws/chat?room={room}") as socket:
+            _until(socket, "call_hello")
+            assert client.put("/stage/card", json={"image_id": asset["id"], "focus": "center"}).status_code == 200
+            card = _until(socket, "stage_card")
+            assert card["image"] == asset
+            assert card["focus"] == "center"
+            assert client.delete("/stage/card").status_code == 200

@@ -1,5 +1,6 @@
 'use client'
 
+import { apiUrl } from '@/lib/api'
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { ChevronLeft, ChevronRight, ScrollText } from 'lucide-react'
@@ -29,7 +30,22 @@ interface DisplayAgent extends StageAgent {
   color: string
 }
 
-export type StageCard = { title: string; items: string[]; speaker: string }
+export type StageCard = {
+  title: string
+  items: string[]
+  speaker: string
+  image?: { id: string; name: string; url: string }
+  focus?: string
+  image_prompt?: string
+}
+
+const HIGHLIGHT_POSITION: Record<string, string> = {
+  'top-left': 'left-0 top-0',
+  'top-right': 'right-0 top-0',
+  'bottom-left': 'bottom-0 left-0',
+  'bottom-right': 'bottom-0 right-0',
+  center: 'left-1/4 top-1/4',
+}
 
 interface StageViewProps {
   agents: DisplayAgent[]
@@ -360,6 +376,17 @@ export default function StageView({
                   </div>
                   <button type="button" className="btn-secondary px-2 py-1 text-xs" onClick={onClearStageCard}>Clear card</button>
                 </div>
+                {stageCard.image && (
+                  <figure className="relative mx-auto mt-2 w-fit max-w-full">
+                    {/* Stage assets are raster images served by the room's conductor. */}
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={`${apiUrl()}${stageCard.image.url}`} alt={stageCard.image.name} className="max-h-[28vh] max-w-full rounded object-contain" />
+                    {stageCard.focus && HIGHLIGHT_POSITION[stageCard.focus] && (
+                      <span aria-label={`Highlight: ${stageCard.focus.replace('-', ' ')}`} className={`pointer-events-none absolute h-1/2 w-1/2 rounded border-4 border-yellow-300 bg-yellow-300/10 ${HIGHLIGHT_POSITION[stageCard.focus]}`} />
+                    )}
+                  </figure>
+                )}
+                {stageCard.image_prompt && <p className="mt-2 text-sm">Suggested visual: {stageCard.image_prompt}. Review it under Stage images.</p>}
                 <ul className="mt-2 grid gap-2 text-sm sm:grid-flow-col sm:auto-cols-fr">
                   {stageCard.items.map((item, index) => <li key={index} className="rounded bg-white/10 p-2">{item}</li>)}
                 </ul>

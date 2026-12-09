@@ -13,6 +13,7 @@ import type { StageCard } from '@/components/stage/StageView'
 import { useLiveMic } from '@/hooks/useLiveMic'
 import { useAgentVoices } from '@/hooks/useAgentVoices'
 import StageView from '@/components/stage/StageView'
+import StageMedia from '@/components/stage/StageMedia'
 import StageRecorder from '@/components/stage/StageRecorder'
 import RoomCall from '@/components/stage/RoomCall'
 import { useWebSocket } from '@/hooks/useWebSocket'
@@ -68,8 +69,13 @@ export default function Home() {
   const [stageCardError, setStageCardError] = useState('')
   const voices = useAgentVoices()
   const enqueueVoice = voices.enqueue
+  const interruptVoice = voices.interrupt
   const muteInterruptedReply = useRef(false)
   const [pendingVoiceTurn, setPendingVoiceTurn] = useState('')
+  const [replyMode, setReplyMode] = useState<'single' | 'panel'>('panel')
+  const [draftAhead, setDraftAhead] = useState(false)
+  const [draftReady, setDraftReady] = useState(false)
+  const requestedDraft = useRef(false)
   const [input, setInput] = useState('')
   const [activeAgent, setActiveAgent] = useState<string | null>(null)
   const [chats, setChats] = useState<ChatSummary[]>([])
@@ -183,8 +189,10 @@ export default function Home() {
       callIngestRef.current(data)
       return
     }
-    if (data.type === 'stage_card') {
-      setStageCard({ title: data.title, items: data.items, speaker: data.speaker })
+    if (data.type === 'agent_audio') {
+      if (typeof data.url === 'string' && data.url.startsWith('/stage/audio/')) enqueueVoice('', '', data.url)
+    } else if (data.type === 'stage_card') {
+      setStageCard({ title: data.title, items: data.items, speaker: data.speaker, image: data.image, focus: data.focus, image_prompt: data.image_prompt })
       setStageCardError('')
     } else if (data.type === 'stage_card_cleared') {
       setStageCard(null)
@@ -254,6 +262,12 @@ export default function Home() {
       setModelsRevealed(true)
       // Classic view shows the reveal modal; stage uses staggered tile flips
       setShowReveal(true)
+    } else if (data.type === 'turn_interrupted') {
+      interruptVoice()
+      setActiveAgent(null)
+      setLastChunkAgentId(null)
+      setMessages(previous => previous.filter(message => !message.isStreaming || message.content)
+        .map(message => message.isStreaming ? { ...message, isStreaming: false } : message))
     } else if (data.type === 'done') {
       setActiveAgent(null)
       setLastChunkAgentId(null)
@@ -280,7 +294,7 @@ export default function Home() {
         id: `system-${data.type}-${Date.now()}`, type: 'system', content, timestamp: new Date().toISOString(),
       }])
     }
-  }, [enqueueVoice])
+  }, [enqueueVoice, interruptVoice])
 
   const clearStageCard = async () => {
     try {
@@ -402,18 +416,37 @@ export default function Home() {
     }
     muteInterruptedReply.current = false
     setMessages(prev => [...prev, { id: `user-${Date.now()}`, type: 'user', content, timestamp: new Date().toISOString() }])
-    sendMessage(content)
+    sendMessage(content, replyMode)
     return true
-  }, [agentInfos.length, hasReadySpeaker, isConnected, isProcessing, sendMessage])
+  }, [agentInfos.length, hasReadySpeaker, isConnected, isProcessing, sendMessage, replyMode])
 
   const liveMic = useLiveMic({
     localStream: call.localStream,
     onSpeechStart: () => {
       muteInterruptedReply.current = true
+      requestedDraft.current = false
+      setDraftReady(false)
       voices.interrupt()
+      sendRaw({ type: 'interrupt' })
     },
     onTurn: text => setPendingVoiceTurn(previous => previous ? `${previous} ${text}` : text),
   })
+
+  useEffect(() => {
+    if (!draftAhead || replyMode !== 'single' || isProcessing || liveMic.phase !== 'speaking' ||
+      requestedDraft.current || liveMic.caption.trim().length < 35) return
+    const timer = window.setTimeout(() => {
+      requestedDraft.current = true
+      void fetch(`${apiUrl()}/voice-draft`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ partial: liveMic.caption.trim().slice(0, 1500) }),
+      }).then(response => response.ok ? response.json() : null)
+        .then(result => { if (result?.prepared) setDraftReady(true) })
+        .catch(() => {})
+    }, 550)
+    return () => window.clearTimeout(timer)
+  }, [draftAhead, replyMode, isProcessing, liveMic.phase, liveMic.caption])
 
   useEffect(() => {
     if (!pendingVoiceTurn || isProcessing || !isConnected || liveMic.phase === 'speaking' || liveMic.phase === 'transcribing') return
@@ -641,6 +674,27 @@ export default function Home() {
                 singleSpeaker={scenarioMode === 'chat_1on1'}
                 theme={theme}
               />
+              <label className="flex items-center gap-1 text-xs">
+                Reply
+                <select className="theme-input px-2 py-1 text-xs" value={replyMode} onChange={event => setReplyMode(event.target.value === 'single' ? 'single' : 'panel')}>
+                  <option value="panel">Full panel</option>
+                  <option value="single">One agent</option>
+                </select>
+              </label>
+              {replyMode === 'single' && (
+                <label className="flex items-center gap-1 text-xs" title="Starts one extra model request on a partial voice turn">
+                  <input type="checkbox" checked={draftAhead} onChange={event => setDraftAhead(event.target.checked)} />
+                  Draft ahead
+                </label>
+              )}
+              {isProcessing && (
+                <button type="button" className="btn-secondary px-3 py-1.5 text-xs" onClick={() => {
+                  muteInterruptedReply.current = true
+                  voices.interrupt()
+                  sendRaw({ type: 'interrupt' })
+                }}>Interrupt</button>
+              )}
+              <StageMedia onShow={setStageCard} suggestion={stageCard?.image_prompt} />
               <StageRecorder localStream={call.localStream} />
               <button
                 type="button"
@@ -801,6 +855,7 @@ export default function Home() {
                 : pendingVoiceTurn && isProcessing ? 'Your turn is queued' : 'Listening'}
             </p>
             {liveMic.caption && <p className="mt-1 break-words">{liveMic.caption}</p>}
+            {draftReady && liveMic.phase === 'speaking' && <p className="text-xs">Draft prepared. Still listening.</p>}
           </div>
         )}
         {liveMic.error && <p role="alert" className="mx-4 mt-2 text-xs text-red-400">{liveMic.error}</p>}

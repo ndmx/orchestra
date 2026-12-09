@@ -3,6 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiUrl } from '@/lib/api'
 
+function isHostTab() {
+  const url = new URL(apiUrl(), window.location.origin)
+  return url.origin === window.location.origin && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+}
+
 export function useAgentVoices() {
   const [enabled, setEnabled] = useState(false)
   const [speaking, setSpeaking] = useState(false)
@@ -38,10 +43,10 @@ export function useAgentVoices() {
     setEnabled(true)
   }
 
-  const enqueue = useCallback((agent: string, content: string) => {
+  const enqueue = useCallback((agent: string, content: string, sharedUrl?: string) => {
     const current = controller.current
     const text = content.trim().slice(0, 4000)
-    if (!current || !text) return
+    if (!current || (sharedUrl ? isHostTab() : !isHostTab() || !text)) return
     const { signal } = current
     queue.current = queue.current.then(async () => {
       if (signal.aborted) return
@@ -49,12 +54,14 @@ export function useAgentVoices() {
       let audio: HTMLAudioElement | undefined
       const cancel = () => audio?.pause()
       try {
-        const response = await fetch(`${apiUrl()}/agent-speech`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ agent, text }),
-          signal,
-        })
+        const response = sharedUrl
+          ? await fetch(`${apiUrl()}${sharedUrl}`, { signal })
+          : await fetch(`${apiUrl()}/agent-speech`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ agent, text, share: true }),
+              signal,
+            })
         if (!response.ok) {
           const body = await response.json().catch(() => ({}))
           throw new Error(typeof body.detail === 'string' ? body.detail : 'Could not generate agent audio.')
