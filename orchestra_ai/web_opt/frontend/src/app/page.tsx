@@ -322,6 +322,7 @@ export default function Home() {
     reveal,
     clearReveal,
     currentPhase,
+    sessionId,
   } = useWebSocket({
     onMessage: handleWebSocketMessage,
     scenario: scenarioMode,
@@ -345,36 +346,21 @@ export default function Home() {
     return base.filter((id) => availableSpeakerIds.includes(id) && !sessionDropped.has(id))
   }, [selectedSpeakers, availableSpeakerIds, sessionDropped])
 
-  const handleModeChange = (mode: ScenarioMode) => {
-    if (mode === scenarioMode) return
-    void fetch(`${apiUrl()}/settings`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ scenario: mode }),
-    }).finally(() => {
-    setMessages([])
-    setCurrentChatId(null)
-    setActiveAgent(null)
-    setShowReveal(false)
-    setModelsRevealed(false)
-    setSessionDropped(new Set())
-    setLastChunkAgentId(null)
-    setStageRemoved(null)
-    setScenarioMode(mode)
-    })
-  }
-
-  const saveCast = async (next: string[]) => {
+  const saveShowPreferences = async (change: { scenario: ScenarioMode } | { cast: string[] }) => {
     setCastSaving(true)
     setCastError('')
     try {
       const response = await fetch(`${apiUrl()}/settings`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cast: next }),
+        body: JSON.stringify(change),
       })
-      if (!response.ok) throw new Error('Could not update the cast.')
-      setSelectedSpeakers(next)
+      if (!response.ok) {
+        const error = await response.json().catch(() => null)
+        throw new Error(typeof error?.detail === 'string' ? error.detail : 'Could not update show settings.')
+      }
+      if ('scenario' in change) setScenarioMode(change.scenario)
+      if ('cast' in change) setSelectedSpeakers(change.cast)
       setSessionDropped(new Set())
       setMessages([])
       setCurrentChatId(null)
@@ -383,22 +369,26 @@ export default function Home() {
       setModelsRevealed(false)
       setLastChunkAgentId(null)
       setStageRemoved(null)
-    } catch {
-      setCastError('Could not update the cast. Try again.')
+    } catch (error) {
+      setCastError(error instanceof Error ? error.message : 'Could not update show settings.')
     } finally {
       setCastSaving(false)
     }
   }
 
+  const handleModeChange = (mode: ScenarioMode) => {
+    if (mode !== scenarioMode) void saveShowPreferences({ scenario: mode })
+  }
+
   const handleSpeakerToggle = (agentId: string) => {
     const selected = effectiveSelection.includes(agentId)
     if (selected && effectiveSelection.length <= 1) return
-    void saveCast(selected ? effectiveSelection.filter(id => id !== agentId) : [...effectiveSelection, agentId])
+    void saveShowPreferences({ cast: selected ? effectiveSelection.filter(id => id !== agentId) : [...effectiveSelection, agentId] })
   }
 
   const handleSpeakerCount = (count: number) => {
     const ordered = Array.from(new Set([...effectiveSelection, ...availableSpeakerIds]))
-    void saveCast(ordered.slice(0, count))
+    void saveShowPreferences({ cast: ordered.slice(0, count) })
   }
 
   const handleDismissReveal = () => {
@@ -462,7 +452,10 @@ export default function Home() {
 
   const handleReset = async () => {
     try {
-      await fetch(`${apiUrl()}/reset`, { method: 'POST' })
+      const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ''
+      const response = await fetch(`${apiUrl()}/reset${query}`, { method: 'POST' })
+      if (!response.ok) throw new Error('Could not start a new conversation.')
+      setCastError('')
       setMessages([])
       setCurrentChatId(null)
       setShowReveal(false)
@@ -470,7 +463,9 @@ export default function Home() {
       setLastChunkAgentId(null)
       setStageRemoved(null)
       await fetchChats()
-    } catch (error) { console.error('Reset failed:', error) }
+    } catch (error) {
+      setCastError(error instanceof Error ? error.message : 'Could not start a new conversation.')
+    }
   }
 
   const handleRemovedAnimationDone = useCallback((agentId: string) => {
@@ -670,7 +665,7 @@ export default function Home() {
                       <ModeSelector
                         mode={scenarioMode}
                         onChange={handleModeChange}
-                        disabled={isProcessing}
+                        disabled={isProcessing || castSaving}
                         theme={theme}
                       />
                     ),
@@ -684,7 +679,6 @@ export default function Home() {
                         onOpenSettings={() => setShowSettings(true)}
                         disabled={isProcessing}
                         saving={castSaving}
-                        error={castError}
                         singleSpeaker={scenarioMode === 'chat_1on1'}
                         theme={theme}
                       />
@@ -770,7 +764,7 @@ export default function Home() {
               >
                 <Settings className="w-4 h-4 text-[var(--theme-text-dim)]" />
               </button>
-              <button onClick={handleReset} className="btn-secondary p-2.5" title="New conversation">
+              <button onClick={handleReset} disabled={isProcessing} className="btn-secondary p-2.5" title="New conversation">
                 <RotateCcw className="w-4 h-4 text-[var(--theme-text-dim)]" />
               </button>
             </div>
@@ -889,6 +883,7 @@ export default function Home() {
         )}
         {liveMic.error && <p role="alert" className="mx-4 mt-2 text-xs text-red-400">{liveMic.error}</p>}
         {voices.error && <p role="alert" className="mx-4 mt-2 text-xs text-red-400">{voices.error}</p>}
+        {castError && <p role="alert" className="mx-4 mt-2 text-xs text-red-400">{castError}</p>}
         {stageCardError && <p role="alert" className="mx-4 mt-2 text-xs text-red-400">{stageCardError}</p>}
 
         {agentInfos.length > 0 && !hasReadySpeaker && (
@@ -1033,7 +1028,7 @@ export default function Home() {
             >
               {sidebarTitle}
             </h3>
-            <button onClick={handleReset} className="btn-secondary p-2" title="New chat">
+            <button onClick={handleReset} disabled={isProcessing} className="btn-secondary p-2" title="New chat">
               <Plus className="w-4 h-4 text-[var(--theme-text-dim)]" />
             </button>
           </div>
@@ -1127,7 +1122,6 @@ function SpeakerPicker({
   onOpenSettings,
   disabled,
   saving,
-  error,
   singleSpeaker,
   theme,
 }: {
@@ -1139,7 +1133,6 @@ function SpeakerPicker({
   onOpenSettings: () => void
   disabled?: boolean
   saving: boolean
-  error: string
   singleSpeaker: boolean
   theme: string
 }) {
@@ -1272,7 +1265,6 @@ function SpeakerPicker({
             </ul>
               </>
             )}
-            {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
             <ModelPicker onChanged={onModelsChanged} />
             <button type="button" className="btn-secondary w-full px-3 py-2 text-xs" onClick={() => {
               setOpen(false)

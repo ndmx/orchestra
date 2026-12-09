@@ -351,12 +351,17 @@ def test_host_interrupt_cancels_stream_and_allows_next_turn(monkeypatch):
                             process_user_input_stream=stream)
     monkeypatch.setattr(Session, "orchestrator", property(lambda session: panel))
     with TestClient(main.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
-        room = client.get("/rooms/current").json()["code"]
+        current = client.get("/rooms/current").json()
+        room = current["code"]
+        other_mode = next(mode for mode in main.control.SCENARIOS if mode != current["scenario"])
         with client.websocket_connect(f"ws://127.0.0.1/ws/chat?room={room}",
                                       headers={"Origin": "http://127.0.0.1"}) as socket:
             _until(socket, "call_hello")
             socket.send_json({"content": "First turn"})
             _until(socket, "agent_start")
+            assert client.put("/settings", json={"scenario": other_mode}).status_code == 409
+            assert client.post("/reset").status_code == 409
+            assert client.put("/settings", json={"updates_automatic": False}).status_code == 200
             socket.send_json({"type": "interrupt"})
             _until(socket, "turn_interrupted")
             assert cancelled == [True]
@@ -428,3 +433,49 @@ def test_workspace_model_preview_requires_explicit_apply(monkeypatch, tmp_path):
         assert result.status_code == 200
         assert result.json() == proposal.model_dump()
         assert not path.exists()
+
+
+
+def test_non_show_settings_preserve_live_engine(monkeypatch):
+    from types import SimpleNamespace
+
+    with TestClient(main.app) as client:
+        room = main.control.ensure_room()
+        engine = object()
+        live = SimpleNamespace(started=True, orchestrator=engine)
+        calls = []
+        live.rebuild = lambda: calls.append(True)
+        monkeypatch.setattr(main.sessions, "get", lambda _: live)
+
+        response = client.put("/settings", json={
+            "scenario": room.scenario,
+            "cast": room.cast,
+            "memory_dir": str(main.control._memory()._dir),
+            "updates_automatic": False,
+        })
+        assert response.status_code == 200
+        assert calls == []
+
+        rejected = client.put("/settings", json={"scenario": "blind_panel", "cast": ["unknown"]})
+        assert rejected.status_code == 422
+        assert room.scenario == response.json()["scenario"]
+        assert calls == []
+
+        scenario = next(item for item in main.control.SCENARIOS if item != room.scenario)
+        assert client.put("/settings", json={"scenario": scenario}).status_code == 200
+        assert calls == [True]
+
+
+
+def test_reset_defaults_to_home_room_without_resetting_other_sessions(monkeypatch):
+    from orchestra_core.session.store import Session
+
+    reset = []
+    monkeypatch.setattr(Session, "reset", lambda session: reset.append(session.id))
+    with TestClient(main.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
+        home = main.control.ensure_room().session_id
+        other = main.sessions.create().id
+        assert client.post("/reset").status_code == 200
+        assert reset == [home]
+        assert client.post("/reset", params={"session_id": other}).status_code == 200
+        assert reset == [home, other]

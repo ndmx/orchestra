@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { UtteranceGate, estimateWordTiming } from '../public/performance.js';
+import { UtteranceGate } from '../public/utterance-gate.js';
+import { timedSpeech } from '../public/speech-timing.js';
 
 test('an interrupted slow speech response cannot become current again', async () => {
   const gate = new UtteranceGate();
@@ -15,13 +16,15 @@ test('an interrupted slow speech response cannot become current again', async ()
   assert.equal(fresh.current(), true);
 });
 
-test('estimated lip timing stays inside the audible portion and is ordered', () => {
-  const timing = estimateWordTiming('Hello. What should we build together?', 4200, 125);
-  assert.equal(timing.words.length, 6);
-  assert.equal(timing.wtimes[0], 125);
-  timing.wtimes.forEach((start, i) => {
-    assert.ok(start + timing.wdurations[i] <= 4325);
-    if (i) assert.ok(start >= timing.wtimes[i - 1] + timing.wdurations[i - 1]);
-  });
-  assert.deepEqual(estimateWordTiming('', 100), { words: [], wtimes: [], wdurations: [] });
+test('word timing uses speech markers and trims silent tails', () => {
+  const pcm = new Float32Array(1000);
+  pcm.fill(.2, 125, 400);
+  pcm.fill(.2, 500, 850);
+  const timing = timedSpeech([
+    { text: 'Hello', startMs: 125 },
+    { text: 'again', startMs: 500 },
+  ], pcm, 1000);
+  assert.deepEqual(timing.words, ['Hello', 'again']);
+  assert.deepEqual(timing.wtimes, [125, 500]);
+  assert.deepEqual(timing.wdurations, [275, 350]);
 });

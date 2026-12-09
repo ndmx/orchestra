@@ -1,6 +1,6 @@
 import { DirectionalLight, HemisphereLight } from 'three';
 import { TalkingHead } from './vendor/talkinghead/talkinghead.mjs';
-import { UtteranceGate } from './performance.js';
+import { UtteranceGate } from './utterance-gate.js';
 import { timedSpeech, phraseTimes, articulateSpeech } from './speech-timing.js';
 import { PresenceController } from './presence.js';
 import { parseDictionary, dictionaryPronunciation } from './pronunciation.js';

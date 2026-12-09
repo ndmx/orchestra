@@ -432,7 +432,6 @@ async def chat(message: ChatMessage):
     return result
 
 
-_active_turns: dict[str, asyncio.Task] = {}
 
 
 @app.websocket("/ws/chat")
@@ -617,10 +616,10 @@ async def websocket_chat(websocket: WebSocket):
                     session.action.save_current_chat()
                     # Snapshot the transcript now so the background summarizer
                     # captures exactly this show, even if a next one starts.
-                    _log_snap = list(session.orchestrator.get_conversation_log())
+                    _log_snap = list(panel.get_conversation_log())
                     asyncio.create_task(_safe_update_memory(session, _log_snap))
                     # Blind Panel: reveal provenance after the first landing
-                    if session.orchestrator.scenario.blind and not session.revealed:
+                    if panel.scenario.blind and not session.revealed:
                         session.revealed = True
                         await emit(RevealEvent(
                             agents=_cast_members(session, include_provenance=True),
@@ -635,7 +634,7 @@ async def websocket_chat(websocket: WebSocket):
             await emit(ErrorEvent(message=str(error)).to_wire())
 
     async def interrupt() -> None:
-        active = _active_turns.get(sid)
+        active = control.active_turns.get(sid)
         if active is None or active.done():
             return
         active.cancel()
@@ -659,14 +658,14 @@ async def websocket_chat(websocket: WebSocket):
             user_input = message.get("content")
             if not isinstance(user_input, str) or not user_input.strip():
                 continue
-            active = _active_turns.get(sid)
+            active = control.active_turns.get(sid)
             if active and not active.done():
                 await websocket.send_json(ErrorEvent(message="The panel is already replying.").to_wire())
                 continue
             owned_turn = asyncio.create_task(run_turn(message, user_input))
-            _active_turns[sid] = owned_turn
+            control.active_turns[sid] = owned_turn
             owned_turn.add_done_callback(
-                lambda completed: _active_turns.pop(sid, None) if _active_turns.get(sid) is completed else None
+                lambda completed: control.active_turns.pop(sid, None) if control.active_turns.get(sid) is completed else None
             )
 
     except WebSocketDisconnect:
@@ -729,18 +728,15 @@ async def _drop_call_peer(room, websocket, peer_id: Optional[str]) -> None:
     await control._hub().broadcast_call(room, PeerLeftEvent(peer_id=peer_id).to_wire())
 
 
-@app.post("/reset")
+@app.post("/reset", dependencies=[Depends(require_local_admin)])
 async def reset_session(session_id: Optional[str] = None):
-    if session_id:
-        session = sessions.get(session_id)
-        if session:
-            session.reset()
-            return {"status": "ok", "message": f"Session {session_id} reset"}
+    session_id = session_id or control.ensure_room().session_id
+    session = sessions.get(session_id)
+    if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
-    # The current frontend sends no session_id ("new conversation" button):
-    # single-user semantics — reset every active session.
-    count = sessions.reset_all()
-    return {"status": "ok", "message": f"All sessions reset ({count})"}
+    control.require_idle(session_id)
+    session.reset()
+    return {"status": "ok", "message": f"Session {session_id} reset"}
 
 
 @app.post("/api-keys", dependencies=[Depends(require_local_admin)])
@@ -1239,7 +1235,7 @@ class VoiceDraft(BaseModel):
 async def prepare_voice_draft(body: VoiceDraft):
     room = control.ensure_room()
     session = sessions.get(room.session_id)
-    active = _active_turns.get(room.session_id)
+    active = control.active_turns.get(room.session_id)
     if session is None or room.drafting or (active and not active.done()):
         return {"prepared": False}
     room.drafting = True
