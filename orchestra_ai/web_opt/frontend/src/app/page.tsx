@@ -67,6 +67,7 @@ export default function Home() {
   const [chats, setChats] = useState<ChatSummary[]>([])
   const [currentChatId, setCurrentChatId] = useState<string | null>(null)
   const [showSettings, setShowSettings] = useState(false)
+  const [keySetupDismissed, setKeySetupDismissed] = useState(false)
   const [updateBanner, setUpdateBanner] = useState<{ tag: string; url: string; current: string } | null>(null)
   const [scenarioMode, setScenarioMode] = useState<ScenarioMode>('podcast_panel')
   const [roomCode, setRoomCode] = useState<string | null>(null)
@@ -893,7 +894,12 @@ export default function Home() {
         onAgentsChanged={fetchAgents}
       />
 
-      <OnboardingGate onOpenSettings={() => setShowSettings(true)} />
+      {!showSettings && !keySetupDismissed && (
+        <OnboardingGate
+          onOpenSettings={() => setShowSettings(true)}
+          onClose={() => setKeySetupDismissed(true)}
+        />
+      )}
 
       {/* Reveal modal — classic view only (stage uses tile flip) */}
       <AnimatePresence>

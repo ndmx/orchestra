@@ -2,18 +2,19 @@
 
 import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
-import { KeyRound, Sparkles } from 'lucide-react'
+import { KeyRound, Sparkles, X } from 'lucide-react'
 import { useApiKeys } from '@/contexts/ApiKeysContext'
 
 interface OnboardingGateProps {
   onOpenSettings: () => void
+  onClose: () => void
 }
 
 /**
  * First-run BYO-keys gate for the local Orchestra app.
- * Blocks the stage until at least one provider key (or OAuth) is available.
+ * Prompts for provider setup while no key is available.
  */
-export default function OnboardingGate({ onOpenSettings }: OnboardingGateProps) {
+export default function OnboardingGate({ onOpenSettings, onClose }: OnboardingGateProps) {
   const { hasRequiredKeys } = useApiKeys()
   const [visible, setVisible] = useState(false)
 
@@ -25,18 +26,29 @@ export default function OnboardingGate({ onOpenSettings }: OnboardingGateProps) 
 
   return (
     <motion.div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="key-setup-title"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-6"
     >
-      <div className="theme-panel max-w-lg w-full p-8 shadow-2xl border border-[var(--theme-border)]">
-        <div className="flex items-center gap-3 mb-4">
+      <div className="relative theme-panel max-w-lg w-full p-8 shadow-2xl border border-[var(--theme-border)]">
+        <button
+          type="button"
+          aria-label="Close key setup"
+          onClick={onClose}
+          className="absolute right-4 top-4 rounded p-2 text-[var(--theme-text-dim)] hover:text-[var(--theme-text)]"
+        >
+          <X className="h-5 w-5" aria-hidden="true" />
+        </button>
+        <div className="flex items-center gap-3 mb-4 pr-8">
           <Sparkles className="w-6 h-6 text-[var(--theme-accent)]" />
           <p className="text-xs uppercase tracking-[0.18em] text-[var(--theme-text-dim)]">
             Welcome to Orchestra
           </p>
         </div>
-        <h2 className="text-2xl font-semibold text-[var(--theme-text)] mb-3">
+        <h2 id="key-setup-title" className="text-2xl font-semibold text-[var(--theme-text)] mb-3">
           Bring your own keys
         </h2>
         <p className="text-[var(--theme-text-dim)] text-sm leading-relaxed mb-6">
