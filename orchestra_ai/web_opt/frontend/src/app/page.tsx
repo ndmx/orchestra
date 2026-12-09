@@ -10,6 +10,7 @@ import ModelPicker from '@/components/ModelPicker'
 import SettingsModal from '@/components/SettingsModal'
 import type { AgentInfo } from '@/components/SettingsModal'
 import StageView from '@/components/stage/StageView'
+import StageRecorder from '@/components/stage/StageRecorder'
 import RoomCall from '@/components/stage/RoomCall'
 import { useWebSocket } from '@/hooks/useWebSocket'
 import { isCallEvent, useRoomCall } from '@/hooks/useRoomCall'
@@ -593,6 +594,7 @@ export default function Home() {
                 singleSpeaker={scenarioMode === 'chat_1on1'}
                 theme={theme}
               />
+              <StageRecorder localStream={call.localStream} />
               <ConnectionStatus isConnected={isConnected} theme={theme} />
               {messages.length > 0 && (
                 <button

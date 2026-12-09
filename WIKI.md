@@ -40,6 +40,13 @@ uv run orchestra-app
 
 Keys, chats, and memory live in the platform Orchestra app-data folder.
 
+### Record the stage
+
+In Chrome, click **Record** on the stage toolbar and choose the Orchestra tab
+in Chrome’s sharing dialog. Share tab audio to include sound from the room.
+Check **Include mic** before recording to capture your microphone. Click
+**Stop & save** to download the recording to your computer.
+
 ### Run a GGUF model on your computer
 
 Open **API Settings → Local model**, browse to a GGUF file, and choose
