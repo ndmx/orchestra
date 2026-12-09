@@ -87,6 +87,7 @@ class Room:
     sockets: list = field(default_factory=list)
     call_peers: dict[str, CallPeer] = field(default_factory=dict)
     home: bool = False
+    stage_card: dict | None = None
 
     def public(self, include_host_token: bool = False) -> dict:
         body = {

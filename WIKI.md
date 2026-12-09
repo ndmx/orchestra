@@ -47,6 +47,16 @@ in Chrome’s sharing dialog. Share tab audio to include sound from the room.
 Check **Include mic** before recording to capture your microphone. Click
 **Stop & save** to download the recording to your computer.
 
+### Speak replies and show a stage card
+
+Enable **Agent voices** in the toolbar to hear completed replies in sequence.
+Orchestra sends reply text to OpenAI for text-to-speech using the OpenAI API
+key in Settings. Share tab audio when recording to capture the voices.
+
+Ask a panelist to put an idea or a short comparison on screen. The card appears
+below the cast and is shared with the room. Use **Clear card** on the host
+computer when the panel is ready to move on.
+
 ### Run a GGUF model on your computer
 
 Open **API Settings → Local model**, browse to a GGUF file, and choose

@@ -39,9 +39,10 @@ from typing import Optional
 from fastapi import Depends, FastAPI, UploadFile, WebSocket, WebSocketDisconnect, HTTPException
 from conductor.local_admin import require_local_admin
 from conductor.local_model import LocalModel, browse_models, model_file
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from orchestra_core import get_agent_configs, MOTTO
 from orchestra_core.protocol import (
@@ -493,6 +494,8 @@ async def websocket_chat(websocket: WebSocket):
         await control._hub().broadcast_call(room, PeerJoinedEvent(
             peer_id=peer_id, name=call_name,
         ).to_wire(), exclude=peer_id)
+    if room is not None and room.stage_card is not None:
+        await websocket.send_json(room.stage_card)
     logger.info(f"WebSocket connected to session {sid} (blind={blind})")
 
     # Accumulate streamed content PER AGENT: the heat phase interleaves multiple
@@ -572,6 +575,11 @@ async def websocket_chat(websocket: WebSocket):
                         await emit(AgentDoneEvent(
                             agent_id=agent_id, full_content=full,
                         ).to_wire())
+                        card = _stage_card(event.get("stage_card"), event.get("agent_name") or agent_id)
+                        if card:
+                            if room is not None:
+                                room.stage_card = card
+                            await emit(card)
                         meta = agent_meta.get(agent_id, {})
                         session.action.add_message(
                             agent_id, full, session.orchestrator.state.phase.value,
@@ -1002,6 +1010,54 @@ async def assign_local_model(body: LocalModelAssignment):
 async def stop_local_model():
     await local_model.stop()
     return _local_model_status()
+
+
+def _stage_card(raw, speaker: str) -> dict | None:
+    if not isinstance(raw, dict) or not isinstance(raw.get("title"), str):
+        return None
+    title = raw["title"].strip()[:80]
+    rows = raw.get("items")
+    if not title or not isinstance(rows, list):
+        return None
+    items = [row.strip()[:160] for row in rows[:3] if isinstance(row, str) and row.strip()]
+    if not items:
+        return None
+    return {"type": "stage_card", "speaker": speaker[:80], "title": title, "items": items}
+
+
+@app.delete("/stage/card", dependencies=[Depends(require_local_admin)])
+async def clear_stage_card():
+    room = control.ensure_room()
+    room.stage_card = None
+    await control._hub().broadcast(room.code, {"type": "stage_card_cleared"})
+    return {"status": "ok"}
+
+
+class AgentSpeech(BaseModel):
+    agent: str = Field(max_length=80)
+    text: str = Field(min_length=1, max_length=4000)
+
+
+@app.post("/agent-speech", dependencies=[Depends(require_local_admin)])
+async def agent_speech(body: AgentSpeech):
+    key = sessions.default_keystore.get("OPENAI_API_KEY")
+    if not key:
+        raise HTTPException(status_code=409, detail="Add an OpenAI API key in Settings to use agent voices.")
+    from openai import AsyncOpenAI, OpenAIError
+
+    voices = {"alex": "alloy", "pat": "nova", "elena": "sage", "rico": "onyx", "leo": "echo"}
+    try:
+        async with AsyncOpenAI(api_key=key, timeout=30, max_retries=0) as client:
+            speech = await client.audio.speech.create(
+                model="gpt-4o-mini-tts",
+                voice=voices.get(body.agent.lower(), "alloy"),
+                input=body.text,
+                response_format="mp3",
+            )
+    except OpenAIError as error:
+        logger.warning("Agent speech request failed: %s", type(error).__name__)
+        raise HTTPException(status_code=502, detail="Could not generate agent audio. Check your OpenAI API access.") from error
+    return Response(speech.content, media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/memory")

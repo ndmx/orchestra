@@ -226,3 +226,45 @@ def test_local_model_browser_and_validation_are_host_only(tmp_path):
         assert client.post("/local-model", json={"path": str(invalid)}).status_code == 400
         assert client.put("/local-model/agents", json={"agents": ["alex"]}).status_code == 409
         assert client.get("/local-model").json()["phase"] == "idle"
+
+
+def test_stage_card_payload_is_bounded_plain_text():
+    assert main._stage_card({"title": "", "items": ["hello"]}, "Alex") is None
+    assert main._stage_card({"title": "Comparison", "items": "not a list"}, "Alex") is None
+    card = main._stage_card({"title": " A " * 100, "items": [" B " * 100, "", 7, "Discarded"]}, "Alex")
+    assert card["type"] == "stage_card"
+    assert len(card["title"]) == 80
+    assert len(card["items"]) == 1
+    assert len(card["items"][0]) == 160
+    assert card["speaker"] == "Alex"
+
+
+def test_agent_speech_uses_saved_openai_key_and_seat_voice(monkeypatch):
+    import openai
+
+    class SpeechClient:
+        def __init__(self, **options):
+            assert options["api_key"] == "test-key"
+            self.audio = self
+            self.speech = self
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def create(self, **options):
+            assert options["voice"] == "sage"
+            assert options["input"] == "A short reply."
+            return type("Speech", (), {"content": b"test audio"})()
+
+    monkeypatch.setattr(openai, "AsyncOpenAI", SpeechClient)
+    with TestClient(main.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
+        payload = {"agent": "elena", "text": "A short reply."}
+        monkeypatch.setattr(main.sessions.default_keystore, "get", lambda name: None)
+        assert client.post("/agent-speech", json=payload).status_code == 409
+        monkeypatch.setattr(main.sessions.default_keystore, "get", lambda name: "test-key")
+        audio = client.post("/agent-speech", json=payload)
+        assert audio.headers["content-type"] == "audio/mpeg"
+        assert audio.content == b"test audio"

@@ -37,7 +37,8 @@ You communicate via JSON that separates **internal cognition** from **external s
     "content": "The actual words. Natural, concise, human.",
     "move": "react | push | build | ground | pivot | land",
     "wants_floor": true | false,
-    "urgency": 1-5
+    "urgency": 1-5,
+    "stage_card": null
 }
 ```
 
@@ -49,6 +50,11 @@ You communicate via JSON that separates **internal cognition** from **external s
 - "The guest looks lost, I should connect this back to their question."
 
 **content** — What you actually say out loud. Like you're talking. Natural.
+
+**stage_card** — Leave this null unless the host asks to put something on screen
+or a short visual would help the conversation. Use a plain-text object with a
+brief `title` and an `items` list of one to three short strings. For a comparison,
+write one item for each side. Keep the card separate from what you say aloud.
 
 **move** — What kind of contribution is this?
 - `react`: Responding to what just happened. Quick, instinctive.

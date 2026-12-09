@@ -29,6 +29,8 @@ interface DisplayAgent extends StageAgent {
   color: string
 }
 
+export type StageCard = { title: string; items: string[]; speaker: string }
+
 interface StageViewProps {
   agents: DisplayAgent[]
   agentActivity: Record<string, AgentActivity>
@@ -45,6 +47,8 @@ interface StageViewProps {
   blind: boolean
   modelsRevealed: boolean
   scenarioMode: string
+  stageCard: StageCard | null
+  onClearStageCard: () => void
   /** Most recent content_chunk agent (for multi-speaker caption switch) */
   lastChunkAgentId?: string | null
   /** agent_id that just got agent_removed — triggers signal-lost then exit */
@@ -77,6 +81,8 @@ export default function StageView({
   blind,
   modelsRevealed,
   scenarioMode,
+  stageCard,
+  onClearStageCard,
   lastChunkAgentId = null,
   removedAgentId = null,
   removedAgentSnapshot = null,
@@ -344,6 +350,21 @@ export default function StageView({
                 visible={!!speakingAgent && speakingActivity.speaking}
               />
             </div>
+
+            {stageCard && (
+              <section aria-label="Shared stage card" className="relative z-20 mx-3 mb-3 flex-shrink-0 rounded border border-white/20 bg-slate-950/95 p-3 text-slate-100 sm:mx-4" aria-live="polite">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs text-slate-300">On stage · {stageCard.speaker}</p>
+                    <h2 className="text-lg font-semibold">{stageCard.title}</h2>
+                  </div>
+                  <button type="button" className="btn-secondary px-2 py-1 text-xs" onClick={onClearStageCard}>Clear card</button>
+                </div>
+                <ul className="mt-2 grid gap-2 text-sm sm:grid-flow-col sm:auto-cols-fr">
+                  {stageCard.items.map((item, index) => <li key={index} className="rounded bg-white/10 p-2">{item}</li>)}
+                </ul>
+              </section>
+            )}
 
             {/* Captions */}
             <div className="px-0 flex-shrink-0">

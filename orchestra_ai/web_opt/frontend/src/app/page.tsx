@@ -9,6 +9,8 @@ import TypingIndicator from '@/components/TypingIndicator'
 import ModelPicker from '@/components/ModelPicker'
 import SettingsModal from '@/components/SettingsModal'
 import type { AgentInfo } from '@/components/SettingsModal'
+import type { StageCard } from '@/components/stage/StageView'
+import { useAgentVoices } from '@/hooks/useAgentVoices'
 import StageView from '@/components/stage/StageView'
 import StageRecorder from '@/components/stage/StageRecorder'
 import RoomCall from '@/components/stage/RoomCall'
@@ -61,6 +63,10 @@ const AGENTS = [
 export default function Home() {
   const { theme, setTheme, themes } = useTheme()
   const [messages, setMessages] = useState<Message[]>([])
+  const [stageCard, setStageCard] = useState<StageCard | null>(null)
+  const [stageCardError, setStageCardError] = useState('')
+  const voices = useAgentVoices()
+  const enqueueVoice = voices.enqueue
   const [input, setInput] = useState('')
   const [activeAgent, setActiveAgent] = useState<string | null>(null)
   const [chats, setChats] = useState<ChatSummary[]>([])
@@ -174,7 +180,12 @@ export default function Home() {
       callIngestRef.current(data)
       return
     }
-    if (data.type === 'agent_start') {
+    if (data.type === 'stage_card') {
+      setStageCard({ title: data.title, items: data.items, speaker: data.speaker })
+      setStageCardError('')
+    } else if (data.type === 'stage_card_cleared') {
+      setStageCard(null)
+    } else if (data.type === 'agent_start') {
       setActiveAgent(data.agent_id)
       setMessages(prev => [...prev, {
         id: `${Date.now()}-${data.agent_id}`, type: 'agent', agentId: data.agent_id, agentName: data.agent_name,
@@ -187,9 +198,11 @@ export default function Home() {
     } else if (data.type === 'agent_metadata') {
       setMessages(prev => prev.map(msg => msg.agentId === data.agent_id && msg.isStreaming ? { ...msg, signal: data.signal || 'none' } : msg))
     } else if (data.type === 'agent_done') {
+      if (typeof data.full_content === 'string') enqueueVoice(data.agent_id || '', data.full_content)
       setMessages(prev => prev.map(msg => msg.agentId === data.agent_id && msg.isStreaming ? { ...msg, isStreaming: false, content: data.full_content || msg.content } : msg))
       setTimeout(() => setActiveAgent(null), 200)
     } else if (data.type === 'agent_response') {
+      if (typeof data.content === 'string') enqueueVoice(data.agent_id || '', data.content)
       setActiveAgent(data.agent_id)
       setMessages(prev => [...prev, {
         id: `${Date.now()}-${data.agent_id}`, type: 'agent', agentId: data.agent_id, agentName: data.agent_name,
@@ -264,7 +277,18 @@ export default function Home() {
         id: `system-${data.type}-${Date.now()}`, type: 'system', content, timestamp: new Date().toISOString(),
       }])
     }
-  }, [])
+  }, [enqueueVoice])
+
+  const clearStageCard = async () => {
+    try {
+      const response = await fetch(`${apiUrl()}/stage/card`, { method: 'DELETE' })
+      if (!response.ok) throw new Error()
+      setStageCard(null)
+      setStageCardError('')
+    } catch {
+      setStageCardError('Could not clear the shared stage card from this browser.')
+    }
+  }
 
   // WS cast filter: only when user has customized selection (omit = full available cast)
   const wsCast = selectedSpeakers.length > 0 ? selectedSpeakers : undefined
@@ -595,6 +619,16 @@ export default function Home() {
                 theme={theme}
               />
               <StageRecorder localStream={call.localStream} />
+              <button
+                type="button"
+                className="btn-secondary px-3 py-1.5 text-xs"
+                aria-pressed={voices.enabled}
+                onClick={voices.toggle}
+                title="AI-generated voices. Uses your OpenAI API key."
+              >
+                Agent voices {voices.enabled ? 'on' : 'off'}
+              </button>
+              {voices.enabled && <span role="status" className="text-xs">AI voices{voices.speaking ? ' · speaking' : ''}</span>}
               <ConnectionStatus isConnected={isConnected} theme={theme} />
               {messages.length > 0 && (
                 <button
@@ -722,6 +756,8 @@ export default function Home() {
         )}
 
         <RoomCall roomCode={roomCode} call={call} />
+        {voices.error && <p role="alert" className="mx-4 mt-2 text-xs text-red-400">{voices.error}</p>}
+        {stageCardError && <p role="alert" className="mx-4 mt-2 text-xs text-red-400">{stageCardError}</p>}
 
         {agentInfos.length > 0 && !hasReadySpeaker && (
           <div className="mx-4 mt-2 flex flex-wrap items-center gap-2 text-sm text-[var(--theme-text-dim)]">
@@ -753,6 +789,8 @@ export default function Home() {
             blind={showBlindBadges}
             modelsRevealed={modelsRevealed || scenarioMode !== 'blind_panel'}
             scenarioMode={scenarioMode}
+            stageCard={stageCard}
+            onClearStageCard={clearStageCard}
             lastChunkAgentId={lastChunkAgentId}
             removedAgentId={stageRemoved?.id ?? null}
             removedAgentSnapshot={stageRemoved?.agent ?? null}
