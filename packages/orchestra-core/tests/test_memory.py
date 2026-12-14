@@ -225,3 +225,11 @@ def test_memory_disabled_when_no_store(stubbed_cast, tmp_path):
     _ = s.orchestrator
     assert asyncio.run(s.update_memory()) is False
     assert "What You Remember" not in s.orchestrator.agents["elena"].system_prompt
+
+
+def test_utf8_season_files(tmp_path):
+    store = MemoryStore(tmp_path)
+    topic = "Résumé — 東京"
+    store.save(RoomMemory("home", episodes=[{"topic": topic}]))
+    assert store.load("home").episodes[0]["topic"] == topic
+    assert topic in (tmp_path / "home.md").read_text(encoding="utf-8")

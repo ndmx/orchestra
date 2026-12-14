@@ -43,7 +43,12 @@ class MemoryStore:
         if not path.exists():
             return RoomMemory(room_id=room_id)
         try:
-            return RoomMemory.from_dict(json.loads(path.read_text()))
+            try:
+                raw = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                # Older releases used the system encoding on Windows.
+                raw = path.read_text()
+            return RoomMemory.from_dict(json.loads(raw))
         except Exception:
             logger.warning(f"Room memory for '{room_id}' unreadable; starting fresh")
             return RoomMemory(room_id=room_id)
@@ -53,7 +58,7 @@ class MemoryStore:
         # Unique tmp name (pid-tagged) so a stray second writer can't clobber the
         # tmp mid-write; replace() is atomic on the same filesystem.
         tmp = path.with_suffix(f".{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(memory.to_dict(), indent=2, ensure_ascii=False))
+        tmp.write_text(json.dumps(memory.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")
         tmp.replace(path)
         self.write_note(memory)
 
@@ -61,7 +66,7 @@ class MemoryStore:
         """Write the readable copy next to the JSON. Point the folder at a vault
         and Obsidian (or any notes app that reads a folder) sees the room."""
         path = self._path(memory.room_id).with_suffix(".md")
-        path.write_text(memory.to_markdown())
+        path.write_text(memory.to_markdown(), encoding="utf-8")
         return path
 
     def relocate(self, new_dir: Path | str) -> Path:

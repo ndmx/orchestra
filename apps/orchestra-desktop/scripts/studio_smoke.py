@@ -26,12 +26,16 @@ async def smoke(exe, profile):
             assert (await client.get("/settings")).status_code == 404
             settings = await client.get(f"/{token}/settings")
             assert settings.status_code == 200
+            tag = os.environ.get("GITHUB_REF_NAME", "")
+            if tag.startswith("orchestra-v"):
+                assert tag == "orchestra-v" + settings.json()["app_version"]
             room = settings.json()["room_code"]
         async with websockets.connect(f"ws://127.0.0.1:{port}/{token}/ws/chat?room={room}",
                                       origin=origin) as ws:
             assert json.loads(await ws.recv())["type"] == "session_created"
             cast = json.loads(await ws.recv())
-            assert cast["type"] == "cast" and cast["agents"][0]["agent_id"] == "pat"
+            assert cast["type"] == "cast" and cast.get("agents"), cast
+            assert cast["agents"][0]["agent_id"] == "pat", cast
     finally:
         child.stdin.close()
         try:

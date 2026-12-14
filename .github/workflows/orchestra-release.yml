@@ -120,11 +120,11 @@ jobs:
       matrix:
         include:
           - os: macos-26
-            bundle: dmg
+            bundle: app,dmg
             file: dmg/*.dmg
             asset: Orchestra-Studio-macOS-arm64-unnotarized.dmg
           - os: macos-15-intel
-            bundle: dmg
+            bundle: app,dmg
             file: dmg/*.dmg
             asset: Orchestra-Studio-macOS-x64-unnotarized.dmg
           - os: windows-2022

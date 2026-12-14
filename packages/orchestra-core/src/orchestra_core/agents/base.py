@@ -39,9 +39,9 @@ class Agent:
         
         system_context = ""
         if system_prompt_path.exists():
-            system_context = system_prompt_path.read_text()
+            system_context = system_prompt_path.read_text(encoding="utf-8")
         
-        base_prompt = prompt_path.read_text()
+        base_prompt = prompt_path.read_text(encoding="utf-8")
 
         # Custom display name: the persona card self-references its default name
         # (derived from the prompt filename); rewrite it so a renamed agent stays

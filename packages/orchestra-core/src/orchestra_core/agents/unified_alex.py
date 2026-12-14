@@ -118,7 +118,7 @@ You are the meta-layer. You don't just pick the next speaker — you sculpt the 
         ])
         
         # 3. Load Identity
-        base_prompt = prompt_path.read_text()
+        base_prompt = prompt_path.read_text(encoding="utf-8")
         
         return f"""
 {orch_context}
@@ -140,7 +140,7 @@ You are the meta-layer. You don't just pick the next speaker — you sculpt the 
             path = directory / filename
             if path.exists():
                 logger.debug(f"Loaded: {path}")
-                return path.read_text()
+                return path.read_text(encoding="utf-8")
         return ""
 
     async def generate_routing(
