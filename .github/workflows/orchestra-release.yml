@@ -114,8 +114,67 @@ jobs:
           path: release/*
           if-no-files-found: error
 
+  studio:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26
+            bundle: dmg
+            file: dmg/*.dmg
+            asset: Orchestra-Studio-macOS-arm64-unnotarized.dmg
+          - os: macos-15-intel
+            bundle: dmg
+            file: dmg/*.dmg
+            asset: Orchestra-Studio-macOS-x64-unnotarized.dmg
+          - os: windows-2022
+            bundle: nsis
+            file: nsis/*.exe
+            asset: Orchestra-Studio-Windows-x64-Setup.exe
+          - os: ubuntu-22.04
+            bundle: appimage
+            file: appimage/*.AppImage
+            asset: Orchestra-Studio-Linux-x64.AppImage
+    runs-on: ${{ matrix.os }}
+    env:
+      UV_PYTHON: "3.12"
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_tag || github.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: astral-sh/setup-uv@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux webview dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev libxdo-dev
+      - name: Configure OpenSSL on Intel macOS
+        if: matrix.os == 'macos-15-intel'
+        run: |
+          echo "OPENSSL_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+          echo "OPENSSL_STATIC=1" >> "$GITHUB_ENV"
+      - name: Build and smoke-test Studio
+        shell: bash
+        run: |
+          ./apps/orchestra-desktop/scripts/studio_package.sh --bundles "${{ matrix.bundle }}"
+          mkdir -p release
+          cp apps/orchestra-desktop/src-tauri/target/release/bundle/${{ matrix.file }} "release/${{ matrix.asset }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: release/*
+          if-no-files-found: error
+
   publish:
-    needs: build
+    needs: [build, studio]
     if: startsWith(github.ref, 'refs/tags/orchestra-v')
     permissions:
       contents: write
@@ -130,13 +189,16 @@ jobs:
         run: |
           mkdir -p dist
           find artifacts -type f -exec cp {} dist/ \;
+          cp apps/orchestra-desktop/scripts/install.{sh,ps1} dist/
+          (cd dist && sha256sum * > SHA256SUMS.txt)
           ls -la dist
           test -n "$(ls -A dist 2>/dev/null)"
       - uses: softprops/action-gh-release@v2
         with:
-          files: |
-            dist/*
-            apps/orchestra-desktop/scripts/install.sh
-            apps/orchestra-desktop/scripts/install.ps1
+          files: dist/*
+          body: |
+            Choose a Studio installer for the native desktop window or the standalone launcher for browser, CLI and shared calls.
+
+            macOS builds are unnotarized and may be blocked by Gatekeeper. The Windows installer is unsigned. Verify downloads against SHA256SUMS.txt.
           generate_release_notes: true
           fail_on_unmatched_files: true

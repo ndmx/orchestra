@@ -37,3 +37,9 @@ orchestra_ai/video_avatars/env.js
 video_generator/env.js*.tsbuildinfo
 .oauth_tokens.json
 .env.local
+
+apps/orchestra-desktop/src-tauri/target/
+apps/orchestra-desktop/src-tauri/gen/
+apps/orchestra-desktop/src-tauri/binaries/
+services/conductor/keys.json
+apps/orchestra-desktop/src-tauri/ui/

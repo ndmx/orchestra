@@ -451,6 +451,7 @@ async def websocket_chat(websocket: WebSocket):
         if session is None:
             session = sessions.create(
                 scenario=room.scenario, cast_filter=room.cast or None,
+                room_id=sessions.room_id if room.home else room.code,
             )
             room.session_id = session.id
         control._hub().attach(room, websocket)
@@ -514,6 +515,8 @@ async def websocket_chat(websocket: WebSocket):
         try:
             speaker = str(message.get("speaker") or "guest").strip() or "guest"
             panel = session.orchestrator
+            if not session.action.current_chat_data.get("conversation"):
+                session.action.current_chat_data["title"] = " ".join(user_input.split())[:80]
             session.action.add_message(speaker, user_input, panel.state.phase.value)
             await emit(AckEvent(content=user_input).to_wire())
             await emit(
@@ -1316,6 +1319,8 @@ async def clear_memory():
     existed = memory.clear(sessions.room_id)
     # refresh any live sessions so they rebuild without the old brief
     for s in list(sessions._sessions.values()):
+        if s.room_id != sessions.room_id:
+            continue
         s.memory = memory.load(sessions.room_id)
         if s.started:
             s.rebuild()

@@ -1,7 +1,12 @@
+declare global {
+  interface Window { __ORCHESTRA_PATH__?: string }
+}
+
 /** Conductor address. A saved value lets this page talk to a conductor on another computer. */
 
 export function apiUrl(): string {
   if (typeof window !== 'undefined') {
+    if (window.__ORCHESTRA_PATH__) return window.location.origin + window.__ORCHESTRA_PATH__
     const saved = window.localStorage.getItem('orchestra-api-url')
     if (saved && saved.trim()) return saved.trim().replace(/\/$/, '')
   }

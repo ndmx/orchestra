@@ -5,6 +5,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 FRONTEND="$ROOT/orchestra_ai/web_opt/frontend"
 OUT_DIR="$ROOT/apps/orchestra-desktop/ui"
+if [[ "${NEXT_PUBLIC_DESKTOP:-0}" == "1" ]]; then
+  OUT_DIR="$ROOT/apps/orchestra-desktop/src-tauri/ui"
+fi
 
 cd "$FRONTEND"
 if [[ ! -d node_modules ]]; then

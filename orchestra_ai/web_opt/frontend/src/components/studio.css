@@ -1,0 +1,561 @@
+#orchdesk {
+  --paper: #fcfcfd;
+  --side: #f1f1f4;
+  --ink: #202026;
+  --dim: #656570;
+  --rule: #dedee4;
+  --hover: #e5e5eb;
+  --pick: #e5e1f8;
+  --accent: #6042ba;
+  --on: #ac3242;
+  --green: #197454;
+  container-type: inline-size;
+  font:
+    14px/1.4 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+  height: 100vh;
+  color-scheme: light dark;
+  overflow: hidden;
+  text-align: left;
+  letter-spacing: -0.01em;
+}
+#orchdesk * {
+  box-sizing: border-box;
+}
+#orchdesk [hidden] {
+  display: none !important;
+}
+#orchdesk button,
+#orchdesk input {
+  font: inherit;
+  color: inherit;
+  background: none;
+  letter-spacing: inherit;
+  border: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+#orchdesk button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  cursor: pointer;
+  border-radius: 8px;
+}
+#orchdesk button:hover {
+  background: var(--hover);
+}
+#orchdesk svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  stroke-width: 1.8;
+}
+#orchdesk .row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+#orchdesk .spread {
+  justify-content: space-between;
+}
+#orchdesk .shell {
+  display: grid;
+  grid-template-columns: 192px minmax(0, 1fr);
+  min-height: 565px;
+}
+#orchdesk aside {
+  background: var(--side);
+  border-right: 1px solid var(--rule);
+  padding: 0 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+#orchdesk .brand {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.045em;
+  padding: 4px 7px 14px;
+}
+#orchdesk .brand svg {
+  width: 23px;
+  height: 23px;
+  stroke-width: 2.5;
+  color: var(--accent);
+}
+#orchdesk aside button {
+  padding: 10px;
+  justify-content: start;
+  font-size: 13px;
+  width: 100%;
+  text-align: left;
+}
+#orchdesk .new {
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  font-weight: 500;
+  box-shadow: 0 1px 2px #00000008;
+}
+#orchdesk .label {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.055em;
+  color: var(--dim);
+  text-transform: uppercase;
+}
+#orchdesk aside .label {
+  margin: 18px 9px 2px;
+}
+#orchdesk .chosen {
+  background: var(--pick);
+  color: var(--accent);
+  font-weight: 500;
+}
+#orchdesk .stretch {
+  flex: 1;
+}
+#orchdesk .saved {
+  color: var(--dim);
+  font-size: 12px;
+  margin: 6px 10px;
+}
+#orchdesk .dot {
+  width: 7px;
+  height: 7px;
+  display: inline-block;
+  border-radius: 50%;
+  background: currentColor;
+}
+#orchdesk .saved .dot {
+  color: var(--green);
+}
+#orchdesk main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+#orchdesk header {
+  height: 52px;
+  border-bottom: 1px solid var(--rule);
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  padding: 0 18px;
+}
+#orchdesk .icon {
+  width: 32px;
+  height: 32px;
+  color: var(--dim);
+}
+#orchdesk .tabs {
+  display: flex;
+  gap: 2px;
+  background: var(--side);
+  padding: 3px;
+  border-radius: 10px;
+}
+#orchdesk .tabs button {
+  font-size: 12px;
+  padding: 5px 13px;
+  color: var(--dim);
+  border-radius: 7px;
+  font-weight: 500;
+}
+#orchdesk .tabs [aria-pressed='true'] {
+  background: var(--paper);
+  box-shadow: 0 1px 4px #0002;
+  color: var(--ink);
+}
+#orchdesk .body {
+  padding: 24px clamp(16px, 3cqw, 34px) 21px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+#orchdesk .live {
+  color: var(--on);
+  font-weight: 600;
+  gap: 6px;
+}
+#orchdesk .meta {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dim);
+  flex-wrap: wrap;
+}
+#orchdesk .sep {
+  background: var(--rule);
+  width: 1px;
+  height: 12px;
+  margin: 0 2px;
+}
+#orchdesk .pause {
+  font-size: 12px;
+  padding: 6px 10px;
+  border: 1px solid var(--rule);
+}
+#orchdesk .title {
+  overflow-wrap: anywhere;
+  font-size: clamp(20px, 2.7cqw, 27px);
+  letter-spacing: -0.04em;
+  font-weight: 600;
+  margin: 5px 0 20px;
+  line-height: 1.23;
+}
+#orchdesk .faces {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: clamp(6px, 1.2cqw, 14px);
+}
+#orchdesk .face {
+  position: relative;
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  aspect-ratio: 0.78;
+  border-radius: 15px;
+  background: #242429;
+  isolation: isolate;
+  text-align: left;
+}
+#orchdesk .face img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 16%;
+}
+#orchdesk .face:hover img {
+  filter: brightness(1.12);
+}
+#orchdesk .face[aria-pressed='true'] {
+  outline: 2.5px solid var(--accent);
+  outline-offset: 2px;
+}
+#orchdesk .name {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 32px 10px 9px;
+  background: linear-gradient(transparent, #0e0b13ec);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+#orchdesk .name small {
+  display: block;
+  font-size: 11px;
+  color: #ffffffdc;
+  font-weight: 400;
+}
+#orchdesk .signal {
+  display: none;
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  align-items: center;
+  justify-content: center;
+  color: white;
+  background: #7554d8;
+  border-radius: 50%;
+  width: 25px;
+  height: 25px;
+}
+#orchdesk .face[aria-pressed='true'] .signal {
+  display: flex;
+}
+#orchdesk .quote {
+  padding: 26px 1px 24px;
+  min-height: 142px;
+}
+#orchdesk .who {
+  font-weight: 500;
+  color: var(--accent);
+  font-size: 13px;
+  gap: 7px;
+}
+#orchdesk .says {
+  font-size: clamp(17px, 2.1cqw, 21px);
+  line-height: 1.42;
+  margin-top: 7px;
+  letter-spacing: -0.024em;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+  max-width: 64ch;
+}
+#orchdesk .composer {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: 1px solid var(--rule);
+  border-radius: 15px;
+  padding: 9px 10px 9px 16px;
+  background: var(--paper);
+  box-shadow: 0 2px 7px #00000008;
+  margin-top: auto;
+}
+#orchdesk .composer:focus-within {
+  border-color: var(--accent);
+}
+#orchdesk .composer input {
+  flex: 1;
+}
+#orchdesk .composer input::placeholder {
+  color: var(--dim);
+}
+#orchdesk .send {
+  background: var(--ink);
+  color: var(--paper);
+  border-radius: 10px;
+  width: 34px;
+  height: 34px;
+}
+#orchdesk .send:hover {
+  background: var(--accent);
+  color: var(--paper);
+}
+#orchdesk .mic[aria-pressed='true'] {
+  background: var(--pick);
+  color: var(--accent);
+}
+#orchdesk .line {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 11px 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+#orchdesk .line img {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: 50% 13%;
+}
+#orchdesk .line b {
+  display: block;
+  font-weight: 500;
+  font-size: 13px;
+  margin-bottom: 2px;
+  color: var(--accent);
+}
+#orchdesk .lines {
+  margin-bottom: 16px;
+}
+#orchdesk .prompt {
+  margin-bottom: 15px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+#orchdesk .shell.fold {
+  grid-template-columns: minmax(0, 1fr);
+}
+#orchdesk .fold aside {
+  display: none;
+}
+#orchdesk .pref {
+  padding: 15px 0;
+  border-bottom: 1px solid var(--rule);
+}
+#orchdesk .pref input {
+  accent-color: var(--accent);
+  width: 17px;
+  height: 17px;
+}
+#orchdesk .pref small {
+  color: var(--dim);
+  font-size: 12px;
+}
+#orchdesk .pref img {
+  height: 40px;
+  width: 40px;
+  object-fit: cover;
+  border-radius: 10px;
+  object-position: 50% 15%;
+}
+@container (max-width:810px) {
+  #orchdesk .shell {
+    grid-template-columns: 162px minmax(0, 1fr);
+    min-height: 510px;
+  }
+  #orchdesk aside {
+    padding-inline: 8px;
+  }
+  #orchdesk .name {
+    padding: 25px 7px 6px;
+  }
+  #orchdesk .quote {
+    min-height: 155px;
+  }
+}
+#orchdesk .shell {
+  height: 100%;
+  min-height: 0;
+  grid-template-columns: 218px minmax(0, 1fr);
+}
+#orchdesk aside {
+  padding-top: 22px;
+  min-height: 0;
+}
+#orchdesk main {
+  min-height: 0;
+}
+#orchdesk .body {
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: 0;
+}
+#orchdesk .history {
+  min-height: 0;
+  overflow-y: auto;
+}
+#orchdesk .history span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#orchdesk .title {
+  overflow-wrap: anywhere;
+}
+#orchdesk header {
+  flex-shrink: 0;
+}
+#orchdesk .composer {
+  margin: 18px clamp(16px, 3cqw, 34px) 24px;
+}
+#orchdesk .composer input:focus {
+  outline: none;
+}
+#orchdesk .composer input {
+  font-size: 16px;
+}
+#orchdesk .face {
+  max-width: 225px;
+  max-height: 34vh;
+}
+#orchdesk .faces {
+  justify-content: center;
+}
+#orchdesk .quote {
+  max-width: 74ch;
+}
+#orchdesk .says,
+#orchdesk .line {
+  white-space: pre-wrap;
+}
+#orchdesk button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+#orchdesk .action {
+  background: var(--accent);
+  color: var(--paper);
+  padding: 10px 15px;
+  font-weight: 500;
+}
+#orchdesk .action:hover {
+  filter: brightness(1.08);
+}
+#orchdesk .muted {
+  color: var(--dim);
+}
+#orchdesk .error {
+  color: var(--on);
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+}
+#orchdesk .pref input[type='text'],
+#orchdesk select {
+  background: var(--side);
+  padding: 7px;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  color: var(--ink);
+  width: auto;
+  height: auto;
+}
+#orchdesk .pref input[type='text'] {
+  width: 36%;
+}
+#orchdesk .pref small {
+  display: block;
+}
+#orchdesk .saved .offline {
+  color: var(--on);
+}
+#orchdesk .line b {
+  display: flex;
+  gap: 7px;
+}
+#orchdesk .line b svg {
+  width: 14px;
+}
+#orchdesk .live.idle {
+  color: var(--dim);
+}
+#orchdesk .new:disabled {
+  opacity: 0.5;
+}
+#orchdesk .tabs button {
+  min-height: 29px;
+}
+#orchdesk .follow {
+  margin: 0 auto 10px;
+  color: var(--accent);
+}
+#orchdesk .prompt {
+  margin: 7px 0 15px;
+}
+@container (max-width:950px) {
+  #orchdesk .shell:not(.fold) {
+    grid-template-columns: 172px minmax(0, 1fr);
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  #orchdesk {
+    --paper: #19191d;
+    --side: #111115;
+    --ink: #f5f5f9;
+    --dim: #ababba;
+    --rule: #35353e;
+    --hover: #2a2a33;
+    --pick: #35304a;
+    --accent: #b9a4ff;
+    --on: #ff8995;
+    --green: #6bdbb3;
+  }
+}
+
+html body.desktop-window::before {
+  display: none;
+}
+#orchdesk .history button {
+  min-width: 0;
+}
+#orchdesk .history button span {
+  min-width: 0;
+}
+#orchdesk .body .pref {
+  flex-wrap: wrap;
+}
+#orchdesk .pref .stretch {
+  min-width: 90px;
+}
+#orchdesk .face .name {
+  overflow-wrap: anywhere;
+}
+#orchdesk .line > div {
+  min-width: 0;
+}
+#orchdesk .line span {
+  white-space: pre-wrap;
+}

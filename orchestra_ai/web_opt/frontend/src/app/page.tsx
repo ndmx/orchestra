@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Send, RotateCcw, Sparkles, MessageCircle, Plus, Clock, Radio, Zap, Terminal, Mic, Check, ClipboardList, Settings, X, Eye, EyeOff, Users, ChevronDown, ScrollText } from 'lucide-react'
+import DesktopStudio from '@/components/DesktopStudio'
 import AgentSidebar from '@/components/AgentSidebar'
 import ChatMessage from '@/components/ChatMessage'
 import TypingIndicator from '@/components/TypingIndicator'
@@ -64,6 +65,10 @@ const AGENTS = [
 ]
 
 export default function Home() {
+  return process.env.NEXT_PUBLIC_DESKTOP === '1' ? <DesktopStudio /> : <BrowserHome />
+}
+
+function BrowserHome() {
   const workspace = useWorkspace()
   const { theme, setTheme, themes } = useTheme()
   const [messages, setMessages] = useState<Message[]>([])

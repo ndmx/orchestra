@@ -831,6 +831,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
       setLocalKeys(emptyKeys)
       setUploadSuccess(false)
       setSaveSuccess(method === 'POST')
+      if (process.env.NEXT_PUBLIC_DESKTOP === '1' && method === 'POST') onClose()
       void fetchAgents()
       onAgentsChanged?.()
     } catch (error) {
@@ -1071,7 +1072,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
               void fetchAgents()
               onAgentsChanged?.()
             }} />
-            <ControlPanel />
+            {process.env.NEXT_PUBLIC_DESKTOP !== '1' && <ControlPanel />}
             {/* Info box */}
             <div id="provider-api-keys" className="theme-card p-4 border-l-4" style={{ borderLeftColor: 'var(--theme-accent)' }}>
               <div className="flex gap-3">
@@ -1918,7 +1919,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
                       Download update
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
-                    <button
+                    {process.env.NEXT_PUBLIC_DESKTOP !== '1' && <button
                       type="button"
                       className="btn-primary px-3 py-2 text-sm"
                       onClick={async () => {
@@ -1936,7 +1937,7 @@ export default function SettingsModal({ isOpen, onClose, onAgentsChanged }: Sett
                       }}
                     >
                       Quit app to reopen
-                    </button>
+                    </button>}
                   </>
                 )}
               </div>

@@ -1,5 +1,7 @@
 # Orchestra desktop
 
+For the new native desktop studio and its build instructions, see [Studio](STUDIO.md). The original standalone launcher below retains shared calls, recording and CLI access.
+
 Orchestra starts the local conductor and opens the stage in its own window.
 The window uses an installed copy of Chrome, Chromium, or Edge with a separate
 profile. If a dedicated window cannot open, Orchestra opens your default browser.

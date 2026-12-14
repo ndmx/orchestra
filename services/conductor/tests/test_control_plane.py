@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 _TMP = Path(tempfile.mkdtemp())
+os.environ["ORCHESTRA_DATA_DIR"] = str(_TMP)
 os.environ["ORCHESTRA_CHATS_DIR"] = str(_TMP / "chats")
 os.environ["ORCHESTRA_MEMORY_DIR"] = str(_TMP / "memory")
 os.environ["ORCHESTRA_CONTROL_FILE"] = str(_TMP / "control.json")
@@ -479,3 +480,34 @@ def test_reset_defaults_to_home_room_without_resetting_other_sessions(monkeypatc
         assert reset == [home]
         assert client.post("/reset", params={"session_id": other}).status_code == 200
         assert reset == [home, other]
+
+
+def test_new_room_has_its_own_season_memory():
+    with TestClient(main.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
+        home = main.sessions.get(main.control.ensure_room().session_id)
+        home.memory.episodes.append({"topic": "Only for the home cast"})
+        main.memory.save(home.memory)
+        second = client.post("/rooms").json()
+        session = main.sessions.get(second["session_id"])
+        assert session.room_id != home.room_id
+        assert session.memory.recap() is None
+        session.memory.episodes.append({"topic": "Second room"})
+        main.memory.save(session.memory)
+        client.delete("/memory")
+        assert session.memory.recap() == "Previously: Second room"
+
+
+def test_clear_keys_and_update_preferences_on_a_live_room(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "KEYS_FILE", tmp_path / "keys.json")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    with TestClient(main.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
+        client.put("/settings", json={"scenario": "podcast_panel", "cast": ["elena"]})
+        assert client.post("/api-keys", json={"anthropic": "dummy-provider-key"}).is_success
+        session = main.sessions.get(main.control.ensure_room().session_id)
+        before = session.orchestrator
+        client.put("/settings", json={"updates_automatic": False})
+        assert session.orchestrator is before
+        assert client.delete("/api-keys").is_success
+        assert not session.started
+        assert not session.keystore.get("ANTHROPIC_API_KEY")
+        assert main.KEYS_FILE.read_text() == "{}"

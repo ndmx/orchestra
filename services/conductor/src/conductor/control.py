@@ -659,7 +659,7 @@ async def updates_status():
         "dismissed_tag": prefs.get("dismissed_tag") or "",
     }
     if prefs.get("automatic"):
-        check = update_check.check_for_update()
+        check = await asyncio.to_thread(update_check.check_for_update)
         out.update(check)
         out["dismissed"] = prefs.get("dismissed_tag") == check.get("latest_tag")
     return out
@@ -671,7 +671,7 @@ async def updates_check(body: UpdatesCheckBody | None = None):
     prefs = _updates_prefs()
     if body.automatic is not None:
         prefs["automatic"] = bool(body.automatic)
-    result = update_check.check_for_update()
+    result = await asyncio.to_thread(update_check.check_for_update)
     prefs["last_checked"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     if body.dismiss and result.get("latest_tag"):
         prefs["dismissed_tag"] = str(result.get("latest_tag"))
@@ -746,7 +746,7 @@ async def current_room(request: Request):
 async def create_room():
     """A second room in this process. The home room from /rooms/current stays."""
     code = secrets.token_hex(3)
-    session = _sessions().create()
+    session = _sessions().create(room_id=code)
     room = Room(
         code=code,
         session_id=session.id,

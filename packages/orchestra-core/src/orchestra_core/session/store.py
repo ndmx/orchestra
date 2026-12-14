@@ -294,7 +294,8 @@ class SessionStore:
         self.model_overrides: dict = {}
 
     def create(self, keystore: Optional[KeyStore] = None,
-               scenario: str = "podcast_panel", cast_filter=None) -> Session:
+               scenario: str = "podcast_panel", cast_filter=None,
+               room_id: Optional[str] = None) -> Session:
         ks = keystore or self.default_keystore.copy()
         session_id = uuid.uuid4().hex[:12]
         action = ActionManager(chats_dir=self._chats_dir)
@@ -305,7 +306,7 @@ class SessionStore:
                           persona_overrides=self.persona_overrides,
                           oauth_overrides=self.oauth_overrides,
                           token_store=self.token_store,
-                          memory_store=self.memory_store, room_id=self.room_id,
+                          memory_store=self.memory_store, room_id=room_id or self.room_id,
                           model_overrides=self.model_overrides,
                           local_provider_overrides=self.local_provider_overrides)
         self._sessions[session_id] = session
@@ -468,6 +469,8 @@ class SessionStore:
         if not await self.memory_store.save_if_current(mem, gen):
             return False
         for session in self._sessions.values():
+            if session.room_id != self.room_id:
+                continue
             session.memory = self.memory_store.load(self.room_id)
             if session.started:
                 session.refresh_persona_overlays()

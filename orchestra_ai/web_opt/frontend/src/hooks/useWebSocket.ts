@@ -126,7 +126,7 @@ export function useWebSocket(options: WebSocketOptions) {
 
     const socketUrl = `${wsUrl()}/ws/chat?${params.toString()}`
 
-    console.log('Connecting to WebSocket:', socketUrl)
+
 
     try {
       const ws = new WebSocket(socketUrl)
@@ -171,6 +171,7 @@ export function useWebSocket(options: WebSocketOptions) {
       }
 
       ws.onmessage = (event) => {
+        if (wsRef.current !== ws) return
         try {
           const data = JSON.parse(event.data)
           console.log('WebSocket message:', data.type)
@@ -273,7 +274,7 @@ export function useWebSocket(options: WebSocketOptions) {
 
   const sendMessage = useCallback((content: string, replyMode: "single" | "panel" = "panel") => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
-      console.log('Sending message:', content.substring(0, 50))
+      setIsProcessing(true)
       const speaker = window.localStorage.getItem('orchestra-display-name') || undefined
       wsRef.current.send(JSON.stringify({ content, speaker, reply_mode: replyMode }))
     } else {
